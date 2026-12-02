@@ -188,6 +188,7 @@ namespace PrKanban.Controllers
                 Checklists = request.Checklists ?? new List<TaskChecklist>(),
                 EstimatedHours = NormalizeHours(request.EstimatedHours),
                 BudgetHours = NormalizeHours(request.BudgetHours),
+                BillingType = string.IsNullOrEmpty(request.BillingType) ? null : request.BillingType,
                 Ordering = request.Order.HasValue ? new TaskOrder { Value = request.Order.Value } : null,
                 DeliverableAssignment = new TaskDeliverable { DeliverableId = deliverable.Id, Deliverable = deliverable, SortOrder = hierarchyOrder + 1 },
                 ProjectBoardPosition = requestedProjectColumn is null
@@ -333,6 +334,8 @@ namespace PrKanban.Controllers
                 task.EstimatedHours = NormalizeHours(request.EstimatedHours);
             if (request.BudgetHours.HasValue)
                 task.BudgetHours = NormalizeHours(request.BudgetHours);
+            if (request.BillingType != null)
+                task.BillingType = request.BillingType.Length == 0 ? null : request.BillingType;
             if (request.Order.HasValue)
             {
                 if (task.Ordering == null)
@@ -490,6 +493,10 @@ namespace PrKanban.Controllers
 
         /// <summary>Time budget in hours according to the order/contract; 0 clears the value.</summary>
         public double? BudgetHours { get; set; }
+
+        /// <summary>Optional billing type: fixedPrice or timeAndMaterials.</summary>
+        [RegularExpression("^(fixedPrice|timeAndMaterials)$")]
+        public string? BillingType { get; set; }
     }
 
     public class UpdateTaskRequest
@@ -511,5 +518,9 @@ namespace PrKanban.Controllers
 
         /// <summary>Time budget in hours according to the order/contract; 0 clears the value.</summary>
         public double? BudgetHours { get; set; }
+
+        /// <summary>Billing type; an empty string clears the value, omission leaves it unchanged.</summary>
+        [RegularExpression("^(fixedPrice|timeAndMaterials)$")]
+        public string? BillingType { get; set; }
     }
 }

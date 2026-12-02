@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace PrKanban.Models
@@ -123,6 +124,10 @@ namespace PrKanban.Models
         /// Time budget in hours according to the order/contract (optional)
         /// </summary>
         public double? BudgetHours { get; set; }
+
+        /// <summary>Optional billing type for the task.</summary>
+        [MaxLength(32)]
+        public string? BillingType { get; set; }
 
         /// <summary>
         /// Whether task is archived (soft delete)

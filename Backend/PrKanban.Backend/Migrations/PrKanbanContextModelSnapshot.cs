@@ -509,6 +509,10 @@ namespace PrKanban.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("BillingType")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.Property<double?>("BudgetHours")
                         .HasColumnType("REAL");
 

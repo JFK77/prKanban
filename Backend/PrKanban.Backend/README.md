@@ -32,6 +32,9 @@ Create tasks with its `+ Task` button, edit them by selecting a card, and move
 them between the Backlog and permitted board columns by drag and drop or the
 card's move menu. The task editor keeps Close and Save visible while its
 contents scroll. Backlog tasks are stored through the same task API as board tasks.
+The Estimate tab stores an optional task billing type (fixed price or T&M).
+Existing tasks remain unspecified until a type is selected. This field does not
+change billable time entries or billing reports.
 
 ---
 
