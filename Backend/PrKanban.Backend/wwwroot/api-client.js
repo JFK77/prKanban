@@ -296,6 +296,14 @@ const TaskAPI = {
     });
     const data = await response.json();
     if (!response.ok) {
+      if (response.status === 422 || response.status === 503) {
+        const english = document.documentElement.lang === 'en';
+        const key = response.status === 422 ? 'task.attachmentScanRejected' : 'task.attachmentScanUnavailable';
+        const fallback = response.status === 422
+          ? (english ? 'The security scan rejected the file or failed.' : 'Die Sicherheitsprüfung hat die Datei abgelehnt oder ist fehlgeschlagen.')
+          : (english ? 'The security scan is unavailable. The file was not uploaded.' : 'Die Sicherheitsprüfung ist nicht verfügbar. Die Datei wurde nicht hochgeladen.');
+        throw new Error(window.i18n?.text(key, fallback) || fallback);
+      }
       throw new Error(data.title || data.detail || data.error?.message || `Upload failed (${response.status})`);
     }
     return data;

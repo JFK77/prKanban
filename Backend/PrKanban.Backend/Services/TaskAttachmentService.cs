@@ -4,7 +4,10 @@ using PrKanban.Models;
 
 namespace PrKanban.Services;
 
-public sealed class TaskAttachmentService(PrKanbanContext database) : ITaskAttachmentService
+public sealed class TaskAttachmentService(
+    PrKanbanContext database,
+    IAttachmentMalwareScanner scanner,
+    ILogger<TaskAttachmentService> logger) : ITaskAttachmentService
 {
     public const long MaximumFileSize = 20L * 1024 * 1024;
 
@@ -89,6 +92,19 @@ public sealed class TaskAttachmentService(PrKanbanContext database) : ITaskAttac
         var inlineContentType = isInlineImage ? DetectSafeImageType(bytes) : null;
         if (isInlineImage && inlineContentType is null)
             return new(null, StatusCodes.Status400BadRequest, "Only PNG, JPEG, GIF, and WebP images can be pasted inline.");
+
+        try
+        {
+            if (!await scanner.IsCleanAsync(bytes, NormalizeFileName(fileName), cancellationToken))
+                return new(null, StatusCodes.Status422UnprocessableEntity,
+                    "The file was rejected by the security scan or the scan failed.");
+        }
+        catch (AttachmentScanException exception)
+        {
+            logger.LogError(exception, "Attachment security scan unavailable for task {TaskId}.", taskId);
+            return new(null, StatusCodes.Status503ServiceUnavailable,
+                "The security scan is unavailable. The file was not uploaded.");
+        }
 
         var attachment = new TaskAttachment
         {

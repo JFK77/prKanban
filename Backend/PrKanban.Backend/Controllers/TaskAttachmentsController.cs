@@ -58,6 +58,8 @@ public sealed class TaskAttachmentsController(ITaskAttachmentService attachments
             StatusCodes.Status404NotFound => NotFound(),
             StatusCodes.Status413PayloadTooLarge => StatusCode(result.StatusCode,
                 new ProblemDetails { Status = result.StatusCode, Title = result.Error }),
+            StatusCodes.Status422UnprocessableEntity or StatusCodes.Status503ServiceUnavailable =>
+                StatusCode(result.StatusCode, new ProblemDetails { Status = result.StatusCode, Title = result.Error }),
             _ => BadRequest(new ProblemDetails { Status = result.StatusCode, Title = result.Error })
         };
     }

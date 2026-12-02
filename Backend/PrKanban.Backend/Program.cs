@@ -11,6 +11,7 @@ builder.Services.AddSingleton<IDatabaseInformationService, DatabaseInformationSe
 builder.Services.AddScoped<IAdminUserService, AdminUserService>();
 builder.Services.AddScoped<ITranslationService, TranslationService>();
 builder.Services.AddScoped<IUserLanguageService, UserLanguageService>();
+builder.Services.AddSingleton<IAttachmentMalwareScanner, AttachmentMalwareScanner>();
 builder.Services.AddScoped<ITaskAttachmentService, TaskAttachmentService>();
 builder.Services.AddScoped<ITaskMoveService, TaskMoveService>();
 builder.Services.AddScoped<IProjectBoardService, ProjectBoardService>();

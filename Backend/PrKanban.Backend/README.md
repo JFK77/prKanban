@@ -72,6 +72,36 @@ basic formatting, lists, links, and PNG/JPEG/GIF/WebP inline images.
 Select an image and drag a resize handle to change its width while preserving
 its aspect ratio. The size is saved with the task description.
 
+New attachments and inline images are scanned locally by Microsoft Defender
+before they are saved. Windows and an operational, up-to-date Microsoft
+Defender Antivirus are required on the machine running the backend, including
+the IIS server. The app finds the latest Defender platform `MpCmdRun.exe`, or
+uses the absolute path configured as `AttachmentScanning:DefenderPath`.
+The custom scan uses `-DisableRemediation`, which includes archives and ignores
+file exclusions. Uploads are rejected if the scan detects a threat or cannot
+complete; Defender exit code 2 can mean either a detection or a scan error.
+Only two scans run at once, with a 60-second timeout per scan.
+
+Uploads are temporarily written to a private per-scan directory under the
+backend account's temporary folder and removed afterward. Ensure that account
+has access to its temporary folder and that Defender can scan it. Test uploads
+under the actual IIS application-pool identity before deploying; do not grant
+the application pool administrator rights merely to enable scanning. A crash
+can leave temporary files behind, so administrators should remove abandoned
+`prkanban-scan-*` directories from that account's temporary folder.
+Before production deployment, verify that a standard EICAR test file is
+rejected through the app in a controlled test environment using the same IIS
+identity and Defender policies. Such a test can trigger security alerts.
+
+Existing attachments are not automatically scanned or removed. Antivirus
+scanning reduces risk but cannot guarantee that a file is safe or detect every
+macro, script, encrypted archive, or unknown threat. Review Defender's policies
+for cloud-based protection and sample submission according to your data
+handling requirements. Test the integration with
+`dotnet run --project Backend\PrKanban.AttachmentSecurityChecks` from the
+repository root; the checks simulate scanner results and do not test Defender's
+malware signatures.
+
 ### Administration
 - `GET /api/v1/admin/database` - Read the database provider and location
 - `GET /api/v1/admin/users` and `GET /api/v1/admin/users/:id` - List or retrieve accounts
