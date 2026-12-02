@@ -1,5 +1,8 @@
 # 🐛 Known Bugs & Session Handoff
 
+> Historical note from November 2026. The open issue described below has not
+> been reverified against the current version.
+
 **Datum**: 14. November 2026, 02:54 Uhr  
 **Status**: Migration Complete, Bug #1 behoben, Bug #2 offen  
 **Branch**: `feature/migrate-firebase-to-sqlite`

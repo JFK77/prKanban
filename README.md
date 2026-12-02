@@ -1,36 +1,31 @@
 # prKanban
 
-This project is a Firebase-hosted Kanban board with task persistence in Firestore.
+Kanban application with an ASP.NET Core 10 backend, SQLite database and
+ASP.NET Core Identity authentication.
 
-## Local setup
+## Local development
 
-1. Install Firebase CLI if needed.
-2. Log in with Firebase:
-   `npx -y firebase-tools@latest login`
-3. In the project root, run:
-   `npx -y firebase-tools@latest init firestore`
-4. Use the included `firestore.rules` file.
-5. Deploy:
-   `npx -y firebase-tools@latest deploy --only hosting,firestore`
+Install the .NET 10 SDK. Check `ConnectionStrings:DefaultConnection` in
+`Backend/PrKanban.Backend/appsettings.json` and configure a local SQLite path
+whose parent directory exists. Do not point development at the production
+database. Existing EF Core migrations run automatically on application startup;
+back up existing data before running a new version.
 
-## Important
+From the repository root:
 
-The app writes task documents to the Firestore collection `tasks`.
-If Firestore cannot be reached, the app falls back to `localStorage` as a temporary safety net only.
+```powershell
+dotnet run --project Backend\PrKanban.Backend\PrKanban.Backend.csproj --launch-profile http
+```
 
-Current working version: single-project Kanban board, with persistence and authentication backed by Firebase Google services.
+Open [http://localhost:5000](http://localhost:5000). Swagger is available at
+`http://localhost:5000/swagger` in Development.
 
-## Data model
+## Documentation
 
-Each task document is stored under `tasks/{taskId}` and typically contains fields like:
-- title
-- taskType
-- owner
-- customer
-- description
-- tags
-- column
-- subColumn
-- isArchived
-- createdAt
-- updatedAt
+- [Backend and API](Backend/PrKanban.Backend/README.md)
+- [Time tracking user guide](BENUTZERHANDBUCH-ZEITERFASSUNG.md)
+- [IIS, HTTPS and backup handover](ADMIN_HANDOVER.md)
+- [Historical bug note](KNOWN_BUGS.md)
+
+The legacy Firebase files remain in the repository; the application above runs
+from `Backend/PrKanban.Backend/wwwroot` without Firebase.

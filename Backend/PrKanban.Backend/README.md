@@ -1,69 +1,15 @@
-# PrKanban Backend - Phase 3 Implementation
+# PrKanban Backend
 
-**Status**: ✅ Project Structure Ready  
-**Framework**: ASP.NET Core 10  
-**Database**: SQLite (D:\Apps\prKanban\Data\prkanban.db)  
-**Authentication**: ASP.NET Core Identity  
+ASP.NET Core 10 application using SQLite and ASP.NET Core Identity. The backend
+also serves the frontend from `wwwroot`.
 
----
+## Local development
 
-## 📋 PROJECT STRUCTURE
+See the [repository README](../../README.md) for startup and database
+configuration. Migrations are applied at startup; do not create a new initial
+migration when setting up an existing checkout.
 
-```
-PrKanban.Backend/
-├── Controllers/
-│   ├── AuthController.cs           ✅ Register, login, logout, user info
-│   └── TasksController.cs          ✅ CRUD operations for tasks
-├── Data/
-│   └── PrKanbanContext.cs          ✅ EF Core DbContext
-├── Models/
-│   ├── ApplicationUser.cs          ✅ Extended IdentityUser
-│   ├── Task.cs                     ✅ Task entity
-│   └── BoardConfig.cs              ✅ Board configuration entity
-├── Program.cs                      ✅ Startup configuration
-├── appsettings.json                ✅ Database connection string
-├── appsettings.Development.json    ✅ Development logging
-└── PrKanban.Backend.csproj         ✅ Project file with dependencies
-```
-
----
-
-## 🚀 NEXT STEPS TO COMPLETE PHASE 3
-
-### 1. Install .NET 10 SDK
-```bash
-# Download from https://dotnet.microsoft.com/en-us/download/dotnet/10.0
-# Or use winget if available
-winget install Microsoft.DotNet.SDK.10
-```
-
-### 2. Restore Dependencies
-```bash
-cd Backend/PrKanban.Backend
-dotnet restore
-```
-
-### 3. Create Initial EF Core Migration
-Use `dotnet-ef` version 10 to match the project's EF Core version.
-```bash
-dotnet ef migrations add InitialCreate
-```
-
-### 4. Create SQLite Database
-```bash
-# Ensure directory exists
-mkdir -p D:\Apps\prKanban\Data
-
-# Apply migrations to create database
-dotnet ef database update
-```
-
-### 5. Run the Application
-```bash
-dotnet run
-```
-
-The API will be available at: `http://localhost:5000`
+The API is available at `http://localhost:5000` with the `http` launch profile.
 
 WIP limits can be configured independently for each Doing and Done subcolumn by
 clicking its count. A limit warns when exceeded but does not block moves. The
@@ -156,7 +102,8 @@ not historical assignments; deleted tasks and their history are removed.
 Select an individual control-chart or scatterplot point, or an Aging WIP bar,
 to open its task on the Kanban board with the current filters preserved. When
 scatterplot points overlap exactly, select the desired task from the offered list.
-Budget KPIs is a placeholder for future metrics.
+Budget KPIs displays budget and time-entry metrics and includes a billing
+report assistant.
 The **Table** tab shows the same filtered tasks, grouped by status by default
 (or project-board column when a project is selected). The grouping selector
 also offers assignee, task type, project, deliverable and no grouping. A second
@@ -189,8 +136,9 @@ from Kanban card order.
 Every project belongs to one customer;
 every deliverable belongs to one project. Customer debtor numbers and CRM URLs,
 project CRM links, order numbers and default assignees are optional.
-Deliverable estimates, budgets and actuals are non-negative hours. Actuals are
-entered manually until time recording is implemented; exceeding the budget is allowed.
+Deliverable estimates and budgets are non-negative hours. The deliverable
+overview calculates actual hours from task time entries; exceeding the budget is
+allowed.
 Each project has a unique, immutable 2–12 character alphanumeric short key,
 beginning with a letter. New deliverable and task IDs start with that key.
 IDs remain stable when items are reassigned; existing IDs are not changed.
@@ -198,7 +146,7 @@ Existing projects need a short key before new deliverables or tasks can be creat
 The project's default assignee pre-fills new tasks and can be overridden.
 Admins and Users can read the hierarchy and must select a deliverable for new
 tasks. Existing unassigned tasks remain available and can be assigned when
-edited. Budgets do not restrict task creation; time booking is not implemented yet.
+edited. Budgets do not restrict task creation or time booking.
 
 Each project has its own board. Administrators and assigned project leads can
 use **Manage columns** to create, rename, reorder (by dragging the handle or
@@ -233,30 +181,20 @@ position retain their creation-time ordering until they are reordered.
 
 ## 🔐 SECURITY FEATURES CONFIGURED
 
-✅ **ASP.NET Core Identity** - User management with password hashing  
-✅ **Cookie Authentication** - Session-based auth (httpOnly, Secure, SameSite)  
-✅ **Authorization** - [Authorize] attribute on protected endpoints  
-✅ **Password Policy** - 8 char min, digit required  
-✅ **Account Lockout** - 5 failed attempts = 15 min lockout  
-✅ **HTTPS** - Enforced in production  
+- **ASP.NET Core Identity** - User management with password hashing
+- **Cookie Authentication** - Session-based auth (httpOnly, SameSite, Secure on HTTPS)
+- **Authorization** - [Authorize] attribute on protected endpoints
+- **Password Policy** - 8 char min, digit required
+- **Account Lockout** - 5 failed attempts = 15 min lockout
+- **HTTPS** - Redirected when an HTTPS port is configured
 
 ---
 
 ## 🗄️ DATABASE
 
-**Location**: `D:\Apps\prKanban\Data\prkanban.db`
-
-**Tables Created by EF Core**:
-- `AspNetUsers` - User accounts (Identity)
-- `AspNetRoles` - User roles
-- `AspNetUserRoles` - User role assignments
-- `Tasks` - Kanban tasks
-- `BoardConfigs` - Board layout configurations
-
-**Connection String**: 
-```
-Data Source=D:\Apps\prKanban\Data\prkanban.db;Mode=ReadWrite;Cache=Shared;Journal Mode=Wal;Busy Timeout=5000;
-```
+The SQLite path comes from `ConnectionStrings:DefaultConnection`. Use separate
+databases for development and production. See the [IIS handover](../../ADMIN_HANDOVER.md)
+for backup guidance.
 
 ---
 
@@ -285,20 +223,7 @@ curl -X POST http://localhost:5000/api/v1/auth/login \
   }'
 ```
 
-### 3. Create a Task
-```bash
-curl -X POST http://localhost:5000/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -b cookies.txt \
-  -d '{
-    "title": "Build login form",
-    "owner": "John Doe",
-    "columnName": "todo",
-    "tags": ["frontend", "urgent"]
-  }'
-```
-
-### 4. Get All Tasks
+### 3. Get All Tasks
 ```bash
 curl -X GET "http://localhost:5000/api/v1/tasks?column=todo" \
   -H "Content-Type: application/json" \
@@ -307,20 +232,12 @@ curl -X GET "http://localhost:5000/api/v1/tasks?column=todo" \
 
 ---
 
-## 🧪 UNIT TESTS (TODO - Phase 3+)
+## 🧪 FRONTEND TESTS
 
-Test file structure to be added:
+With Node.js 24, run the existing tests from the repository root:
 
-```
-Tests/
-├── AuthControllerTests.cs
-├── TasksControllerTests.cs
-└── PrKanbanContextTests.cs
-```
-
-Run tests:
-```bash
-dotnet test
+```powershell
+node --test Backend\PrKanban.Backend\tests\*.test.mjs
 ```
 
 ---
@@ -334,87 +251,5 @@ http://localhost:5000/swagger
 
 ---
 
-## 🔧 CONFIGURATION
-
-### appsettings.json
-- Database connection string
-- Logging levels
-- Authentication policies
-- Session timeouts
-
-### Modify as needed:
-```json
-{
-  "ConnectionStrings": {
-    "DefaultConnection": "Data Source=D:\\Apps\\prKanban\\Data\\prkanban.db;..."
-  },
-  "Authentication": {
-    "PasswordPolicy": {
-      "RequiredLength": 8,
-      "RequireDigit": true
-    },
-    "Lockout": {
-      "MaxFailedAccessAttempts": 5,
-      "LockoutDurationMinutes": 15
-    }
-  }
-}
-```
-
----
-
-## 📝 CODE STRUCTURE
-
-### Controllers
-- Handle HTTP requests
-- Implement authorization checks
-- Return standardized responses
-
-### Models
-- `ApplicationUser` - Extended IdentityUser
-- `Task` - Kanban task
-- `BoardConfig` - Board configuration
-
-### Data
-- `PrKanbanContext` - EF Core DbContext
-- Manages database interactions
-- Automatic timestamp updates
-
----
-
-## ⚠️ IMPORTANT NOTES
-
-1. **Database Path**: Ensure `D:\Apps\prKanban\Data\` directory exists before running
-2. **Connection String**: Update appsettings.json if using different database location
-3. **HTTPS**: Development uses HTTP, production requires HTTPS
-4. **Secrets**: Never commit appsettings with secrets - use User Secrets or environment variables
-
----
-
-## 🎯 SUCCESS CRITERIA FOR PHASE 3
-
-- [ ] .NET 10 SDK installed
-- [ ] Dependencies restored (`dotnet restore`)
-- [ ] EF Core migration created (`dotnet ef migrations add InitialCreate`)
-- [ ] Database created (`dotnet ef database update`)
-- [ ] Application runs (`dotnet run`)
-- [ ] Swagger UI accessible at `http://localhost:5000/swagger`
-- [ ] Register endpoint works
-- [ ] Login endpoint works
-- [ ] Task CRUD endpoints work
-- [ ] Authorization is enforced
-- [ ] Tests pass (`dotnet test`)
-
----
-
-## 📞 DOCUMENTATION REFERENCES
-
-For detailed architecture and design, refer to:
-- `PHASE2_ARCHITECTURE.md` - System architecture
-- `PHASE2_DATABASE.md` - Database schema and models
-- `PHASE2_API_SPECIFICATION.md` - API endpoints
-- `PHASE2_AUTHENTICATION.md` - Authentication implementation
-
----
-
-**Backend Status**: ✅ PROJECT SKELETON READY FOR PHASE 3 IMPLEMENTATION
+Never commit database files, production configuration or secrets. Use
+environment-specific configuration or environment variables as appropriate.
