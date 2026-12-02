@@ -937,19 +937,26 @@
                         </div>
                         </div>
                     </div>
-                    <div>
-                        <label for="modal-customer" data-i18n="hierarchy.customer" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Kunde</label>
-                        <select id="modal-customer" required class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white"></select>
-                    </div>
-                    <div>
-                        <label for="modal-project" data-i18n="hierarchy.project" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Projekt</label>
-                        <select id="modal-project" required class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white"></select>
-                    </div>
-                    <div>
-                        <label for="modal-deliverable" data-i18n="hierarchy.deliverable" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Lieferobjekt</label>
-                        <select id="modal-deliverable" required class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white"></select>
-                        <p id="hierarchy-setup-required" data-i18n="hierarchy.setupRequired" class="hidden mt-1 text-xs text-amber-700 dark:text-amber-300">Ein Administrator muss zuerst Kunde, Projekt und Lieferobjekt anlegen.</p>
-                    </div>
+                    <details id="task-hierarchy-section" class="rounded-lg border border-slate-300 dark:border-slate-700">
+                        <summary class="cursor-pointer px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300">
+                            <span data-i18n="hierarchy.customer">Kunde</span> / <span data-i18n="hierarchy.project">Projekt</span> / <span data-i18n="hierarchy.deliverable">Lieferobjekt</span>
+                        </summary>
+                        <div class="space-y-4 px-3 pb-3">
+                            <div>
+                                <label for="modal-customer" data-i18n="hierarchy.customer" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Kunde</label>
+                                <select id="modal-customer" required class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white"></select>
+                            </div>
+                            <div>
+                                <label for="modal-project" data-i18n="hierarchy.project" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Projekt</label>
+                                <select id="modal-project" required class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white"></select>
+                            </div>
+                            <div>
+                                <label for="modal-deliverable" data-i18n="hierarchy.deliverable" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Lieferobjekt</label>
+                                <select id="modal-deliverable" required class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white"></select>
+                                <p id="hierarchy-setup-required" data-i18n="hierarchy.setupRequired" class="hidden mt-1 text-xs text-amber-700 dark:text-amber-300">Ein Administrator muss zuerst Kunde, Projekt und Lieferobjekt anlegen.</p>
+                            </div>
+                        </div>
+                    </details>
                     <div>
                         <label data-i18n="task.description" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Beschreibung</label>
                         <div class="bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus-within:ring-2 focus-within:ring-blue-500 overflow-hidden">
@@ -2815,6 +2822,7 @@
                 if (request !== taskHierarchyRequest) return;
                 taskHierarchy = data;
                 document.getElementById('hierarchy-setup-required').classList.toggle('hidden', data.deliverables.length > 0);
+                if (!data.deliverables.length) document.getElementById('task-hierarchy-section').open = true;
                 const deliverable = data.deliverables.find(item => item.id === deliverableId);
                 const project = data.projects.find(item => item.id === (deliverable?.projectId || selectedProjectId));
                 hierarchyOptions(document.getElementById('modal-customer'), data.customers, project?.customerId);
@@ -5511,6 +5519,7 @@
             }
             document.getElementById('panel-heading').innerHTML = `<i class="fa-solid fa-square-plus text-blue-500"></i> ${escapeHtml(column === "Backlog" ? t('task.createBacklog', 'Neuen Backlog-Task erstellen') : t('task.create', 'Neuen Task erstellen'))}`;
             document.getElementById('task-form').reset();
+            document.getElementById('task-hierarchy-section').open = window.viewTabs?.current() !== 'kanban';
             document.getElementById('task-estimated-hours').value = "";
             document.getElementById('task-budget-hours').value = "";
             lastProjectDefaultAssignee = '';
@@ -5544,6 +5553,7 @@
 
             document.getElementById('panel-heading').innerHTML = `<i class="fa-solid fa-pen-to-square text-blue-500"></i> ${escapeHtml(t('task.edit', 'Task bearbeiten ({id}...)', { id: task.id.slice(0,8) }))}`;
             const form = document.getElementById('task-form');
+            document.getElementById('task-hierarchy-section').open = window.viewTabs?.current() !== 'kanban';
             form.querySelector('#modal-task-id').value = task.id;
             form.querySelector('#modal-title').value = task.title;
             form.querySelector('#modal-type').value = task.taskType;
@@ -7142,6 +7152,10 @@
         async function initDOMAndAuth() {
             // Setup task panel tabs
             setupTaskPanelTabs();
+            document.getElementById('task-form').addEventListener('invalid', event => {
+                if (event.target.closest('#task-hierarchy-section'))
+                    document.getElementById('task-hierarchy-section').open = true;
+            }, true);
             
             // Add event listeners for estimate/budget hour inputs (normalize d/h entries to hours)
             document.getElementById('task-estimated-hours')?.addEventListener('change', (e) => {
@@ -7466,6 +7480,8 @@
             document.getElementById('filter-archived').addEventListener('change', renderBoard);
             window.addEventListener('board-view-changed', event => {
                 if (!document.getElementById('task-details-panel').classList.contains('hidden')) {
+                    document.getElementById('task-hierarchy-section').open = event.detail !== 'kanban' ||
+                        !document.getElementById('hierarchy-setup-required').classList.contains('hidden');
                     const inheritedFromTree = event.detail === 'list' && !!document.getElementById('modal-deliverable').value;
                     const inheritedFromBoard = (event.detail === 'kanban' || event.detail === 'table') &&
                         !document.getElementById('modal-task-id').value && !!newTaskInheritedProjectId;
