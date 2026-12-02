@@ -1,6 +1,5 @@
 /**
  * prKanban REST API Client
- * Replaces Firebase SDK with ASP.NET Core REST API
  * 
  * Usage:
  *   - AuthAPI.login(email, password)

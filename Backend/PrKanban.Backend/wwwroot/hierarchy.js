@@ -721,6 +721,8 @@ form.addEventListener('submit', async event => {
         data = nextData;
         treeTasks = nextTasks;
         hierarchyLoaded = true;
+        if (kind === 'customers' && !id && window.getHierarchyBoardView().customerId)
+            window.selectBoardCustomer('');
         renderTree();
         if (kind === 'customers' || kind === 'projects') window.refreshProjectBoardOptions?.();
         select(kind, saved);

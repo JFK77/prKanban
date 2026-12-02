@@ -27,5 +27,4 @@ Open [http://localhost:5000](http://localhost:5000). Swagger is available at
 - [IIS, HTTPS and backup handover](ADMIN_HANDOVER.md)
 - [Historical bug note](KNOWN_BUGS.md)
 
-The legacy Firebase files remain in the repository; the application above runs
-from `Backend/PrKanban.Backend/wwwroot` without Firebase.
+The application runs from `Backend/PrKanban.Backend/wwwroot`.
