@@ -35,6 +35,8 @@ contents scroll. Backlog tasks are stored through the same task API as board tas
 The Estimate tab stores an optional task billing type (fixed price or T&M).
 Existing tasks remain unspecified until a type is selected. This field does not
 change billable time entries or billing reports.
+Board notifications use green for success, yellow for warnings and red for
+failures and deletions.
 
 ---
 

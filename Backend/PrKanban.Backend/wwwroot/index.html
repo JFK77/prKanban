@@ -218,7 +218,7 @@
         #toast {
             visibility: hidden;
             min-width: 300px;
-            background-color: #ef4444;
+            background-color: #b91c1c;
             color: #fff;
             text-align: center;
             border-radius: 8px;
@@ -234,6 +234,13 @@
         #toast.show {
             visibility: visible;
             opacity: 1;
+        }
+        #toast[data-type="success"] {
+            background-color: #15803d;
+        }
+        #toast[data-type="warning"] {
+            background-color: #facc15;
+            color: #422006;
         }
 
         .dragging-card {
@@ -1533,9 +1540,9 @@
             </div>
 
     <!-- Toast Notification Box -->
-    <div id="toast">
+    <div id="toast" role="status" aria-live="polite" aria-atomic="true">
         <div class="flex items-center gap-3">
-            <i class="fa-solid fa-circle-exclamation text-lg"></i>
+            <i id="toast-icon" class="fa-solid fa-circle-exclamation text-lg" aria-hidden="true"></i>
             <span id="toast-message">Fehler</span>
         </div>
     </div>
@@ -1633,7 +1640,7 @@
                     window.updateConnectionUI();
                     await window.loadBoardConfigFromCloud();
                     await window.loadTasksFromCloud();
-                    window.showToast(window.i18n.text('auth.loginSuccess', 'Erfolgreich angemeldet!'));
+                    window.showToast(window.i18n.text('auth.loginSuccess', 'Erfolgreich angemeldet!'), 'success');
                     hideLoginModal();
                 } catch (error) {
                     console.error('Login failed:', error);
@@ -1703,6 +1710,7 @@
     </script>
 
     <script type="module">
+        import { createToast } from './toast.js?v=1';
         import { calculateKanbanKpis, renderTaskDistribution, renderFlowChart } from './kanban-kpis.js?v=6';
         import { aggregateBudgetKpis, renderBudgetKpis as renderBudgetKpisView, openBillingReportModal } from './budget-kpis.js?v=5';
         import { groupTasksForTable, filterTasksForTable, compareTasksForTable, tableExportRows, executeTableBulk, projectStatusTargets, partitionTasksByProject, hierarchyBulkTargets } from './task-table.js?v=9';
@@ -1721,7 +1729,7 @@
 
         function ensureAuthenticatedOrToast(operationName) {
             if (window.currentUser) return true;
-            showToast(t('auth.required', 'Bitte zuerst einloggen, um {operation} auszuführen.', { operation: operationName }));
+            showToast(t('auth.required', 'Bitte zuerst einloggen, um {operation} auszuführen.', { operation: operationName }), 'warning');
             return false;
         }
 
@@ -1956,7 +1964,7 @@
                 updateConnectionUI();
                 await loadBoardConfigFromCloud();
                 await loadTasksFromCloud();
-                showToast(t('auth.guestSuccess', 'Als Gast angemeldet!'));
+                showToast(t('auth.guestSuccess', 'Als Gast angemeldet!'), 'success');
             } catch (error) {
                 console.error('Guest login failed:', error);
                 showToast(t('auth.guestFailed', 'Gast-Login fehlgeschlagen: {error}', { error: error.message || t('common.error', 'Fehler') }));
@@ -1976,7 +1984,7 @@
                 updateProjectBoardControls();
                 updateAllDropdowns();
                 renderBoard();
-                showToast(t('auth.loggedOut', 'Abgemeldet.'));
+                showToast(t('auth.loggedOut', 'Abgemeldet.'), 'success');
             } catch (error) {
                 console.error('Logout failed:', error);
                 showToast(t('auth.logoutFailed', 'Logout fehlgeschlagen.'));
@@ -2275,7 +2283,7 @@
                 activeProjectBoardId = '';
                 activeProjectBoard = null;
                 updateProjectBoardControls();
-                showToast(t('board.offline', 'API momentan nicht erreichbar. Lokale Sicherung wird angezeigt.'));
+                showToast(t('board.offline', 'API momentan nicht erreichbar. Lokale Sicherung wird angezeigt.'), 'warning');
                 updateAllDropdowns();
                 renderBoard();
             }
@@ -2948,12 +2956,7 @@
             tableSubgrouping.value = 'none';
 
         // --- UI HELPER FUNCTIONS ---
-        function showToast(message) {
-            const toast = document.getElementById('toast');
-            document.getElementById('toast-message').innerText = message;
-            toast.className = "show";
-            setTimeout(() => { toast.className = toast.className.replace("show", ""); }, 3500);
-        }
+        const showToast = createToast(document.getElementById('toast'));
 
         function getColLabel(col) {
             const labels = { ToDo: ['board.todo', 'To Do'], Analysis: ['board.analysis', 'Analysis'], InProgress: ['board.inProgress', 'In Progress'], Done: ['board.done', 'Done'], Backlog: ['board.backlog', 'Backlog'] };
@@ -3817,7 +3820,7 @@
             if (tableBulkBusy || selectedTableTasks.size < 2 || taskDataStatus !== 'ready') return;
             if (!ensureAuthenticatedOrToast(t('auth.operationSaveTasks', 'Tasks zu speichern'))) return;
             if (!document.getElementById('task-details-panel').classList.contains('hidden')) {
-                showToast(t('tableBulk.closeEditor', 'Bitte zuerst den Task-Editor schließen, um ungespeicherte Änderungen zu schützen.'));
+                showToast(t('tableBulk.closeEditor', 'Bitte zuerst den Task-Editor schließen, um ungespeicherte Änderungen zu schützen.'), 'warning');
                 return;
             }
             const userId = tableUserId();
@@ -3830,7 +3833,7 @@
                 ? partitionTasksByProject(selection, value.projectId) : { included: selection, excluded: [] };
             const items = scope.included;
             if (!items.length) {
-                showToast(t('tableBulk.contextChanged', 'Auswahl oder Ansicht wurde geändert; nicht bearbeitet.'));
+                showToast(t('tableBulk.contextChanged', 'Auswahl oder Ansicht wurde geändert; nicht bearbeitet.'), 'warning');
                 return;
             }
             const excluded = scope.excluded.length;
@@ -5141,7 +5144,7 @@
             const { col, subCol, key } = target;
             const num = wipInput.valueAsNumber;
             if (wipInput.value !== '' && (!Number.isInteger(num) || num < 0)) {
-                showToast(t('wip.invalid', 'Bitte eine positive ganze Zahl, 0 oder ein leeres Feld eingeben.'));
+                showToast(t('wip.invalid', 'Bitte eine positive ganze Zahl, 0 oder ein leeres Feld eingeben.'), 'warning');
                 return;
             }
             if (wipInput.value === "" || num === 0) {
@@ -5156,7 +5159,7 @@
             if (!synced) {
                 showToast(t('wip.savedLocally', document.documentElement.lang === 'en'
                     ? 'WIP limit saved locally, but could not be saved to the server.'
-                    : 'WIP Limit lokal gespeichert, konnte aber nicht auf dem Server gespeichert werden.'));
+                    : 'WIP Limit lokal gespeichert, konnte aber nicht auf dem Server gespeichert werden.'), 'warning');
             } else if (wipLimits[key] === null) {
                 showToast(t('wip.removed', 'WIP Limit für "{column} ({subcolumn})" wurde aufgehoben.', {
                     column: target.displayColumn,
@@ -5167,7 +5170,7 @@
                     column: target.displayColumn,
                     subcolumn: target.displaySubColumn || subCol,
                     limit: num
-                }));
+                }), 'success');
             }
         });
 
@@ -5195,7 +5198,7 @@
                             column: projectColumn.name,
                             subcolumn: targetLane || (document.documentElement.lang === 'en' ? 'All' : 'Gesamt'),
                             limit
-                        }));
+                        }), 'warning');
                     }
                 }
                 return true;
@@ -5204,7 +5207,7 @@
             const limit = targetColumn === "Backlog" ? null : wipLimits[getWipLimitKey(targetColumn, targetSubColumn)];
             if ((task.column !== targetColumn || task.subColumn !== targetSubColumn) && limit != null) {
                 if (getWipTaskCount(targetColumn, targetSubColumn) >= limit) {
-                    showToast(t('wip.exceeded', 'Achtung: WIP Limit für "{column} ({subcolumn})" ({limit}) wird überschritten!', { column: getColLabel(targetColumn), subcolumn: targetSubColumn, limit }));
+                    showToast(t('wip.exceeded', 'Achtung: WIP Limit für "{column} ({subcolumn})" ({limit}) wird überschritten!', { column: getColLabel(targetColumn), subcolumn: targetSubColumn, limit }), 'warning');
                 }
             }
             return true;
@@ -5237,7 +5240,7 @@
                         : t('task.restoreFailed', 'Task konnte nicht wiederhergestellt werden: {error}', { error: errorMessage }));
                     return;
                 }
-                showToast(shouldArchive ? t('task.archived', 'Task wurde archiviert.') : t('task.restored', 'Task wurde wiederhergestellt.'));
+                showToast(shouldArchive ? t('task.archived', 'Task wurde archiviert.') : t('task.restored', 'Task wurde wiederhergestellt.'), 'success');
                 await loadTasksFromCloud();
             }
         }
@@ -5437,7 +5440,7 @@
                     taskData.projectBoardColumnId = newTaskProjectColumnId;
                 const project = taskHierarchy.projects.find(item => item.id === form.querySelector('#modal-project').value);
                 if (!project?.shortKey) {
-                    showToast(t('hierarchy.projectKeyRequired', 'Bitte zuerst in Kunden und Projekte ein Projektkürzel hinterlegen.'));
+                    showToast(t('hierarchy.projectKeyRequired', 'Bitte zuerst in Kunden und Projekte ein Projektkürzel hinterlegen.'), 'warning');
                     return;
                 }
             }
@@ -5465,13 +5468,13 @@
                                 column: projectColumn.name,
                                 subcolumn: targetLane || (document.documentElement.lang === 'en' ? 'All' : 'Gesamt'),
                                 limit
-                            }));
+                            }), 'warning');
                         }
                     }
                 } else if (newTaskColumn === "ToDo" && wipLimits["ToDo"] !== null) {
                     const currentGlobalCount = getWipTaskCount("ToDo", "Doing");
                     if (currentGlobalCount >= wipLimits["ToDo"]) {
-                        showToast(t('wip.newTaskExceeded', 'Achtung: WIP Limit für "To Do (Doing)" wird durch den neuen Task überschritten!'));
+                        showToast(t('wip.newTaskExceeded', 'Achtung: WIP Limit für "To Do (Doing)" wird durch den neuen Task überschritten!'), 'warning');
                     }
                 }
                 taskData.column = newTaskColumn;
@@ -5498,9 +5501,9 @@
             if (isNewTask) {
                 showToast(t('task.created', 'Task {id}... wurde in {column} erstellt.', {
                     id: taskId.slice(0, 8), column: getColLabel(newTaskColumn)
-                }));
+                }), 'success');
             } else {
-                showToast(t('task.updated', 'Task {id}... wurde aktualisiert.', { id: taskId.slice(0, 8) }));
+                showToast(t('task.updated', 'Task {id}... wurde aktualisiert.', { id: taskId.slice(0, 8) }), 'success');
             }
             closeAddTaskModal();
             await loadTasksFromCloud();
@@ -5588,7 +5591,7 @@
         window.selectTask = function(taskId, event) {
             if (event && event.target.closest('button, a')) return;
             if (tableBulkBusy) {
-                showToast(t('tableBulk.working', 'Bearbeitung läuft …'));
+                showToast(t('tableBulk.working', 'Bearbeitung läuft …'), 'warning');
                 return;
             }
             
@@ -5723,7 +5726,7 @@
                     }
                 }
             } catch {
-                showToast(t('task.invalidLink', 'Bitte eine gültige HTTP-, HTTPS- oder E-Mail-Adresse eingeben.'));
+                showToast(t('task.invalidLink', 'Bitte eine gültige HTTP-, HTTPS- oder E-Mail-Adresse eingeben.'), 'warning');
             }
         }
 
@@ -5910,7 +5913,7 @@
                             master.value !== 'Backlog' && showSubLanes.checked);
                         await refreshProjectBoard();
                         setProjectBoardModalError();
-                        showToast(t('projectBoard.saved', 'Spalte wurde gespeichert.'));
+                        showToast(t('projectBoard.saved', 'Spalte wurde gespeichert.'), 'success');
                     } catch (error) {
                         console.error('Could not update project board column:', error);
                         setProjectBoardModalError(error.message || t('common.unknownError', 'Unbekannter Fehler'));
@@ -5999,7 +6002,7 @@
                 nameInput.value = '';
                 await refreshProjectBoard();
                 setProjectBoardModalError();
-                showToast(t('projectBoard.created', 'Spalte wurde erstellt.'));
+                showToast(t('projectBoard.created', 'Spalte wurde erstellt.'), 'success');
             } catch (error) {
                 console.error('Could not create project board column:', error);
                 setProjectBoardModalError(error.message || t('common.unknownError', 'Unbekannter Fehler'));
@@ -6014,7 +6017,7 @@
                 await window.ProjectBoardAPI.setLeads(activeProjectBoardId, userIds);
                 await refreshProjectBoard();
                 await loadProjectBoardLeads();
-                showToast(t('projectBoard.leadsSaved', 'Projektleiter wurden gespeichert.'));
+                showToast(t('projectBoard.leadsSaved', 'Projektleiter wurden gespeichert.'), 'success');
             } catch (error) {
                 console.error('Could not save project board leads:', error);
                 setProjectBoardModalError(error.message || t('common.unknownError', 'Unbekannter Fehler'));
@@ -7274,11 +7277,11 @@
                     try {
                         url = new URL(link.href, window.location.href);
                     } catch {
-                        showToast(t('task.invalidLink', 'Bitte eine gültige HTTP-, HTTPS- oder E-Mail-Adresse eingeben.'));
+                        showToast(t('task.invalidLink', 'Bitte eine gültige HTTP-, HTTPS- oder E-Mail-Adresse eingeben.'), 'warning');
                         return;
                     }
                 if (!['http:', 'https:', 'mailto:'].includes(url.protocol)) {
-                    showToast(t('task.invalidLink', 'Bitte eine gültige HTTP-, HTTPS- oder E-Mail-Adresse eingeben.'));
+                    showToast(t('task.invalidLink', 'Bitte eine gültige HTTP-, HTTPS- oder E-Mail-Adresse eingeben.'), 'warning');
                     return;
                 }
                 window.open(url.href, '_blank', 'noopener,noreferrer');
@@ -7288,7 +7291,7 @@
             attachmentInput.addEventListener('change', () => {
                 for (const file of attachmentInput.files || []) {
                     if (file.size > 20 * 1024 * 1024) {
-                        showToast(t('task.attachmentTooLarge', 'Dateien dürfen höchstens 20 MB groß sein.'));
+                        showToast(t('task.attachmentTooLarge', 'Dateien dürfen höchstens 20 MB groß sein.'), 'warning');
                         continue;
                     }
                     pendingTaskUploads.push({ file, token: null, objectUrl: null });
@@ -7305,11 +7308,11 @@
                     const file = imageItem.getAsFile();
                     if (!file) return;
                     if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
-                        showToast(t('task.inlineImageInvalid', 'Dieses Bildformat kann nicht direkt eingefügt werden. Bitte PNG, JPEG, GIF oder WebP verwenden.'));
+                        showToast(t('task.inlineImageInvalid', 'Dieses Bildformat kann nicht direkt eingefügt werden. Bitte PNG, JPEG, GIF oder WebP verwenden.'), 'warning');
                         return;
                     }
                     if (file.size > 20 * 1024 * 1024) {
-                        showToast(t('task.attachmentTooLarge', 'Dateien dürfen höchstens 20 MB groß sein.'));
+                        showToast(t('task.attachmentTooLarge', 'Dateien dürfen höchstens 20 MB groß sein.'), 'warning');
                         return;
                     }
                     const extension = file.type.split('/')[1].replace('jpeg', 'jpg');
