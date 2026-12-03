@@ -98,6 +98,10 @@ task. "Assigned to" identifies the person responsible for a task; it does not
 control permissions. Other roles, including a future Customer role, do not have
 task API access unless explicitly authorized.
 
+The task actions menu is available on Kanban cards, List and Table rows, and
+the task editor. Move destinations follow the selected main or project board;
+archived tasks can be restored or permanently deleted.
+
 ### Task comments
 
 At the bottom of a saved task's **Details**, the Comments section shows shared comments, their authors and

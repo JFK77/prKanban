@@ -26,8 +26,8 @@
     <!-- API Client (must load before other scripts) -->
     <script src="api-client.js?v=comments-1"></script>
     <script src="i18n.js?v=3" defer></script>
-    <link rel="stylesheet" href="hierarchy.css?v=task-table-14">
-    <script src="hierarchy.js?v=customer-filter-07" defer></script>
+    <link rel="stylesheet" href="hierarchy.css?v=task-actions-1">
+    <script src="hierarchy.js?v=task-actions-1" defer></script>
     <script src="view-tabs.js?v=task-table-2" defer></script>
     <script>
         // Initialization callback that module script will call
@@ -900,9 +900,12 @@
                 <h3 id="panel-heading" class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <!-- Heading set by JS -->
                 </h3>
-                <button onclick="closeDetailsPanel()" class="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors">
-                    <i class="fa-solid fa-xmark text-lg"></i>
-                </button>
+                <div class="flex items-center gap-2">
+                    <span id="task-panel-actions"></span>
+                    <button onclick="closeDetailsPanel()" class="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors">
+                        <i class="fa-solid fa-xmark text-lg"></i>
+                    </button>
+                </div>
             </div>
             
             <!-- Tab Navigation -->
@@ -3443,6 +3446,7 @@
                 else
                     await window.TaskAPI.moveTask(taskId, targetMain, targetSub, beforeTaskId);
                 await loadTasksFromCloud();
+                if (window.viewTabs?.current() === 'list') await window.hierarchyView.refreshTasks();
                 return true;
             } catch (error) {
                 console.error("Error moving task:", error);
@@ -4266,12 +4270,15 @@
                             taskNumber.textContent = values.taskNumber;
                             row.append(taskNumber);
                             const title = document.createElement('td');
+                            const titleContent = document.createElement('div');
+                            titleContent.className = 'task-table-title-content';
                             const open = document.createElement('button');
                             open.type = 'button';
                             open.className = 'task-table-title';
                             open.textContent = values.title;
                             open.addEventListener('click', () => window.selectTask(task.id));
-                            title.append(open);
+                            titleContent.append(open, createTaskActionsButton(task.id));
+                            title.append(titleContent);
                             row.append(title);
                             for (const value of [values.owner, values.status, values.taskType, values.project, values.deliverable]) {
                                 const cell = document.createElement('td');
@@ -4728,47 +4735,6 @@
             card.addEventListener('dragend', handleDragEnd);
             card.addEventListener('click', (e) => selectTask(task.id, e));
 
-            let moveOptionsHtml = '';
-            if (!task.isArchived) {
-                const moveOptions = [];
-                if (activeProjectBoardId && activeProjectBoard) {
-                    const allowedCols = workflowPaths[task.taskType]?.path || [];
-                    activeProjectBoard.columns.forEach(column => {
-                        if (column.masterColumnName !== 'Backlog' && !allowedCols.includes(column.masterColumnName)) return;
-                        const taskId = escapeSingleQuotedJs(task.id);
-                        const columnId = escapeSingleQuotedJs(column.id);
-                        if (column.showSubLanes) {
-                            ['Doing', 'Done'].forEach(subColumn => {
-                                if (column.id === task.projectBoardColumnId && subColumn === task.subColumn) return;
-                                const subColumnId = escapeSingleQuotedJs(subColumn);
-                                const subColumnLabel = t(subColumn === 'Doing' ? 'board.doing' : 'board.done', subColumn);
-                                moveOptions.push(`<button onclick="event.stopPropagation(); manualMoveProjectTask('${taskId}', '${columnId}', '${subColumnId}')" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium transition-colors">${escapeHtml(column.name)} (${escapeHtml(subColumnLabel)})</button>`);
-                            });
-                        } else if (column.id !== task.projectBoardColumnId) {
-                            moveOptions.push(`<button onclick="event.stopPropagation(); manualMoveProjectTask('${taskId}', '${columnId}')" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium transition-colors">${escapeHtml(column.name)}</button>`);
-                        }
-                    });
-                } else {
-                    const allowedCols = workflowPaths[task.taskType]?.path || [];
-                    if (task.column !== "Backlog") {
-                        moveOptions.push(`<button onclick="event.stopPropagation(); manualMoveTask('${task.id}', 'Backlog', 'Backlog')" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium transition-colors">${escapeHtml(t('board.backlog', 'Backlog'))}</button>`);
-                    }
-                    allowedCols.forEach(col => {
-                        ["Doing", "Done"].forEach(subCol => {
-                            if (!(task.column === col && task.subColumn === subCol)) {
-                                const subColLabel = subCol === 'Doing' ? t('board.doing', 'Doing') : t('board.done', 'Done');
-                                moveOptions.push(`<button onclick="event.stopPropagation(); manualMoveTask('${task.id}', '${col}', '${subCol}')" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium transition-colors">${escapeHtml(getColLabel(col))} (${escapeHtml(subColLabel)})</button>`);
-                            }
-                        });
-                    });
-                }
-                moveOptionsHtml = `<div class="text-[9px] px-3 py-1 text-slate-500 uppercase font-semibold">${escapeHtml(t('task.moveTo', 'Verschieben nach:'))}</div>${moveOptions.join('')}`;
-            }
-
-            const archiveButtonHtml = task.isArchived
-                ? `<button onclick="event.stopPropagation(); toggleArchiveTask('${task.id}', false)" class="w-full text-left px-3 py-1.5 hover:bg-blue-100 dark:hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 text-[11px] font-medium transition-colors"><i class="fa-solid fa-box-open w-4 mr-1"></i> ${escapeHtml(t('task.restore', 'Wiederherstellen'))}</button>`
-                : `<button onclick="event.stopPropagation(); toggleArchiveTask('${task.id}', true)" class="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium transition-colors"><i class="fa-solid fa-box-archive w-4 mr-1"></i> ${escapeHtml(t('task.archive', 'Archivieren'))}</button>`;
-
             let tagsHtml = '';
             if (task.tags && task.tags.length > 0) {
                 tagsHtml = `<div class="flex flex-wrap gap-1 mt-2">${task.tags.map(t => {
@@ -4800,18 +4766,7 @@
                             ${linksHtml}
                         </div>
                     </div>
-                    <div class="relative inline-block text-left opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button onclick="toggleCardDropdown(event, '${task.id}')" class="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white px-1"><i class="fa-solid fa-ellipsis-vertical text-xs"></i></button>
-                        <div id="drop-${task.id}" class="hidden absolute right-0 mt-1 w-40 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl z-20 py-1">
-                            ${moveOptionsHtml}
-                            <div class="border-t border-slate-200 dark:border-slate-700/50 my-1"></div>
-                            ${archiveButtonHtml}
-                            <div class="border-t border-slate-200 dark:border-slate-700/50 my-1"></div>
-                            <button onclick="event.stopPropagation(); deleteTask('${task.id}')" class="w-full text-left px-3 py-1.5 hover:bg-red-100 dark:hover:bg-red-500/20 text-red-600 dark:text-red-400 text-[11px] font-medium transition-colors">
-                                <i class="fa-solid fa-trash-can w-4 mr-1"></i> ${escapeHtml(t('task.deletePermanently', 'Endgültig Löschen'))}
-                            </button>
-                        </div>
-                    </div>
+                    <span class="card-task-actions"></span>
                 </div>
                 <h4 class="text-xs font-semibold text-slate-800 dark:text-white leading-tight mb-1 line-clamp-2">${task.title}</h4>
                 ${tagsHtml}
@@ -4821,6 +4776,7 @@
                     <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-gears text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.type', 'Typ'))}: <strong class="text-slate-800 dark:text-white">${escapeHtml(task.taskType)}</strong></span></div>
                 </div>
             `;
+            card.querySelector('.card-task-actions').append(createTaskActionsButton(task.id));
             return card;
         }
 
@@ -5268,9 +5224,7 @@
                 if (!ensureAuthenticatedOrToast(shouldArchive
                     ? t('auth.operationArchiveTasks', 'Tasks zu archivieren')
                     : t('auth.operationRestoreTasks', 'Tasks zu wiederherstellen'))) return;
-                if (selectedTaskId === taskId) {
-                    if (closeDetailsPanel() === false) return;
-                }
+                if (!closeTaskEditorForAction(taskId)) return;
                 try {
                     if (shouldArchive) {
                         await window.TaskAPI.archiveTask(taskId);
@@ -5287,6 +5241,7 @@
                 }
                 showToast(shouldArchive ? t('task.archived', 'Task wurde archiviert.') : t('task.restored', 'Task wurde wiederhergestellt.'), 'success');
                 await loadTasksFromCloud();
+                if (window.viewTabs?.current() === 'list') await window.hierarchyView.refreshTasks();
             }
         }
 
@@ -5295,11 +5250,13 @@
             if (!confirm(t('task.confirmDelete', 'Möchten Sie "{title}" endgültig löschen?', { title: taskTitle }))) {
                 return;
             }
+            if (!closeTaskEditorForAction(taskId)) return;
 
             const success = await deleteTaskFromCloud(taskId);
             if (!success) return;
             showToast(t('task.deleted', 'Task wurde endgültig gelöscht.'));
             await loadTasksFromCloud();
+            if (window.viewTabs?.current() === 'list') await window.hierarchyView.refreshTasks();
         }
         // Drag & Drop Handlers
         function handleDragStart(e, taskId) {
@@ -5441,7 +5398,11 @@
 
         window.manualMoveProjectTask = async function(taskId, projectBoardColumnId, subColumnName = null) {
             const column = activeProjectBoard?.columns.find(item => item.id === projectBoardColumnId);
-            if (!column || !activeProjectBoardId) return;
+            const task = getTaskById(taskId);
+            if (!column || !activeProjectBoardId || task?.projectId !== activeProjectBoardId) {
+                showToast(t('tableBulk.contextChanged', 'Auswahl oder Ansicht wurde geändert; nicht bearbeitet.'), 'warning');
+                return;
+            }
             if (validateWorkflowMove(
                 taskId, column.masterColumnName, projectBoardColumnId, projectBoardColumnId, subColumnName)) {
                 await reorderTaskAndPersist(
@@ -5449,13 +5410,162 @@
             }
         }
 
-        window.toggleCardDropdown = function(event, taskId) {
-            event.stopPropagation();
-            const dropdown = document.getElementById(`drop-${taskId}`);
-            const isHidden = dropdown.classList.contains('hidden');
-            document.querySelectorAll('[id^="drop-"]').forEach(el => el.classList.add('hidden'));
-            if (isHidden) dropdown.classList.remove('hidden');
+        function closeTaskEditorForAction(taskId) {
+            if (selectedTaskId !== taskId ||
+                document.getElementById('task-details-panel').classList.contains('hidden')) return true;
+            const prompt = document.documentElement.lang === 'en'
+                ? 'Close the task editor? Unsaved task changes will be lost.'
+                : 'Task-Editor schließen? Ungespeicherte Task-Änderungen gehen verloren.';
+            if (!window.confirm(prompt)) return false;
+            return closeDetailsPanel() !== false;
         }
+
+        let taskActionsMenu = null;
+        let taskActionsTrigger = null;
+
+        function closeTaskActionsMenu(restoreFocus = false) {
+            if (!taskActionsMenu) return;
+            taskActionsMenu.remove();
+            taskActionsTrigger?.setAttribute('aria-expanded', 'false');
+            if (restoreFocus && taskActionsTrigger?.isConnected) taskActionsTrigger.focus();
+            taskActionsMenu = null;
+            taskActionsTrigger = null;
+        }
+
+        function positionTaskActionsMenu() {
+            if (!taskActionsMenu || !taskActionsTrigger) return;
+            if (!taskActionsTrigger.isConnected) {
+                closeTaskActionsMenu();
+                return;
+            }
+            const triggerRect = taskActionsTrigger.getBoundingClientRect();
+            const menuRect = taskActionsMenu.getBoundingClientRect();
+            const left = Math.max(4, Math.min(triggerRect.right - menuRect.width, window.innerWidth - menuRect.width - 4));
+            const below = triggerRect.bottom + 4;
+            const top = below + menuRect.height <= window.innerHeight - 4
+                ? below : Math.max(4, triggerRect.top - menuRect.height - 4);
+            taskActionsMenu.style.left = `${left}px`;
+            taskActionsMenu.style.top = `${top}px`;
+        }
+
+        function createTaskActionsButton(taskId) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'task-actions-trigger';
+            const label = t('task.actions', document.documentElement.lang === 'en' ? 'Task actions' : 'Task-Aktionen');
+            const title = getTaskById(taskId)?.title;
+            button.setAttribute('aria-label', title ? `${label}: ${title}` : label);
+            button.setAttribute('aria-haspopup', 'menu');
+            button.setAttribute('aria-expanded', 'false');
+            button.innerHTML = '<i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i>';
+            button.addEventListener('click', event => {
+                event.stopPropagation();
+                if (taskActionsTrigger === button) {
+                    closeTaskActionsMenu();
+                    return;
+                }
+                closeTaskActionsMenu();
+                const task = getTaskById(taskId);
+                if (!task) {
+                    showToast(t('hierarchy.taskNotFound', 'Task konnte im Kanban nicht gefunden werden.'), 'warning');
+                    return;
+                }
+                const menu = document.createElement('div');
+                menu.className = 'task-actions-menu';
+                menu.setAttribute('role', 'menu');
+                const addAction = (label, action, style = '') => {
+                    const item = document.createElement('button');
+                    item.type = 'button';
+                    item.className = `task-actions-item ${style}`;
+                    item.setAttribute('role', 'menuitem');
+                    item.textContent = label;
+                    item.addEventListener('click', () => {
+                        closeTaskActionsMenu();
+                        action();
+                    });
+                    menu.append(item);
+                };
+                const separator = () => {
+                    const line = document.createElement('div');
+                    line.className = 'task-actions-separator';
+                    menu.append(line);
+                };
+                if (!task.isArchived && (!activeProjectBoardId ||
+                    (activeProjectBoard && task.projectId === activeProjectBoardId))) {
+                    const label = document.createElement('div');
+                    label.className = 'task-actions-heading';
+                    label.textContent = t('task.moveTo', 'Verschieben nach:');
+                    menu.append(label);
+                    const allowedCols = workflowPaths[task.taskType]?.path || [];
+                    if (activeProjectBoardId) {
+                        for (const column of activeProjectBoard.columns) {
+                            if (column.masterColumnName !== 'Backlog' && !allowedCols.includes(column.masterColumnName)) continue;
+                            if (column.showSubLanes) {
+                                for (const lane of ['Doing', 'Done']) {
+                                    if (column.id === task.projectBoardColumnId && lane === task.subColumn) continue;
+                                    const laneLabel = t(lane === 'Doing' ? 'board.doing' : 'board.done', lane);
+                                    addAction(`${column.name} (${laneLabel})`, () => window.manualMoveProjectTask(task.id, column.id, lane));
+                                }
+                            } else if (column.id !== task.projectBoardColumnId) {
+                                addAction(column.name, () => window.manualMoveProjectTask(task.id, column.id));
+                            }
+                        }
+                    } else {
+                        if (task.column !== 'Backlog')
+                            addAction(t('board.backlog', 'Backlog'), () => window.manualMoveTask(task.id, 'Backlog', 'Backlog'));
+                        for (const column of allowedCols) {
+                            for (const lane of ['Doing', 'Done']) {
+                                if (task.column === column && task.subColumn === lane) continue;
+                                const laneLabel = t(lane === 'Doing' ? 'board.doing' : 'board.done', lane);
+                                addAction(`${getColLabel(column)} (${laneLabel})`, () => window.manualMoveTask(task.id, column, lane));
+                            }
+                        }
+                    }
+                    separator();
+                } else if (!task.isArchived && activeProjectBoardId) {
+                    const notice = document.createElement('div');
+                    notice.className = 'task-actions-heading';
+                    notice.textContent = document.documentElement.lang === 'en'
+                        ? "Select this task's project board to move it."
+                        : 'Projektboard dieses Tasks auswählen, um ihn zu verschieben.';
+                    menu.append(notice);
+                    separator();
+                }
+                addAction(task.isArchived ? t('task.restore', 'Wiederherstellen') : t('task.archive', 'Archivieren'),
+                    () => window.toggleArchiveTask(task.id, !task.isArchived));
+                separator();
+                addAction(t('task.deletePermanently', 'Endgültig Löschen'), () => window.deleteTask(task.id), 'is-destructive');
+                document.body.append(menu);
+                taskActionsMenu = menu;
+                taskActionsTrigger = button;
+                button.setAttribute('aria-expanded', 'true');
+                positionTaskActionsMenu();
+                menu.addEventListener('keydown', event => {
+                    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+                    event.preventDefault();
+                    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+                    const index = items.indexOf(document.activeElement);
+                    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                        : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                    items[next]?.focus();
+                });
+                menu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+            });
+            return button;
+        }
+        window.createTaskActionsButton = createTaskActionsButton;
+
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && taskActionsMenu) {
+                event.preventDefault();
+                closeTaskActionsMenu(true);
+            }
+        });
+        window.addEventListener('scroll', event => {
+            if (taskActionsMenu && (!(event.target instanceof Node) || !taskActionsMenu.contains(event.target)))
+                positionTaskActionsMenu();
+        }, true);
+        window.addEventListener('resize', positionTaskActionsMenu);
 
         // Form & Modal Handlers
         window.handleFormSubmit = async function(e) {
@@ -5588,6 +5698,7 @@
             document.getElementById('task-billing-type').value = "";
             lastProjectDefaultAssignee = '';
             document.getElementById('modal-task-id').value = "";
+            document.getElementById('task-panel-actions').replaceChildren();
             resetComments('');
             selectedTaskId = null;
             clearPendingTaskUploads();
@@ -5620,6 +5731,7 @@
             const form = document.getElementById('task-form');
             document.getElementById('task-hierarchy-section').open = window.viewTabs?.current() !== 'kanban';
             form.querySelector('#modal-task-id').value = task.id;
+            document.getElementById('task-panel-actions').replaceChildren(createTaskActionsButton(task.id));
             resetComments(task.id);
             form.querySelector('#modal-title').value = task.title;
             form.querySelector('#modal-type').value = task.taskType;
@@ -5701,6 +5813,8 @@
             if (!canLeaveComment()) return false;
             selectDescriptionImage(null);
             resetComments('');
+            closeTaskActionsMenu();
+            document.getElementById('task-panel-actions').replaceChildren();
             taskHierarchyRequest++;
             document.body.classList.remove('details-panel-open');
             const panel = document.getElementById('task-details-panel');
@@ -7699,6 +7813,7 @@
             });
             languageSelector.addEventListener('language-selector-update', syncLanguageSelector);
             window.addEventListener('languagechange', () => {
+                closeTaskActionsMenu();
                 syncLanguageSelector();
                 syncPrimarySwimlane();
                 syncSecondarySwimlane();
@@ -7712,6 +7827,8 @@
                 highlightSelectedCard();
                 if (!document.getElementById('task-details-panel').classList.contains('hidden')) {
                     const taskId = document.getElementById('modal-task-id').value;
+                    if (taskId)
+                        document.getElementById('task-panel-actions').replaceChildren(createTaskActionsButton(taskId));
                     const heading = taskId
                         ? t('task.edit', 'Task bearbeiten ({id}...)', { id: taskId.slice(0, 8) })
                         : newTaskColumn === 'Backlog'
@@ -7794,7 +7911,7 @@
                 renderBoard();
             });
             window.addEventListener('click', () => {
-                document.querySelectorAll('[id^="drop-"]').forEach(el => el.classList.add('hidden'));
+                closeTaskActionsMenu();
                 closeAllFilterDropdowns();
                 closeSelectDropdowns();
             });

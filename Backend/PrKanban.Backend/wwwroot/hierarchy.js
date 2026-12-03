@@ -243,6 +243,11 @@ function taskRow(task, depth = 3) {
         archived.textContent = t('board.archive', 'Archiv');
         row.append(archived);
     }
+    const actions = document.createElement('span');
+    actions.className = 'tree-task-actions';
+    const taskActions = window.createTaskActionsButton?.(task.id);
+    if (taskActions) actions.append(taskActions);
+    row.append(actions);
     return row;
 }
 
