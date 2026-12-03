@@ -27,8 +27,8 @@
     <script src="api-client.js?v=comments-1"></script>
     <script src="i18n.js?v=3" defer></script>
     <link rel="stylesheet" href="hierarchy.css?v=task-actions-1">
-    <script src="hierarchy.js?v=task-actions-1" defer></script>
-    <script src="view-tabs.js?v=task-table-2" defer></script>
+    <script src="hierarchy.js?v=deep-links-1" defer></script>
+    <script src="view-tabs.js?v=deep-links-1" defer></script>
     <script>
         // Initialization callback that module script will call
         window.moduleInitCallback = null;
@@ -610,7 +610,8 @@
             body.details-panel-open .board-area { min-height: 0; }
         }
         @media (max-width: 767px) {
-            #kanban-panel #task-details-panel, #table-panel #task-details-panel {
+            #kanban-panel #task-details-panel, #table-panel #task-details-panel,
+            #kanban-panel #hierarchy-side-panel, #table-panel #hierarchy-side-panel {
                 position: fixed;
                 top: 0;
                 right: 0;
@@ -896,11 +897,11 @@
         <!-- Task Details Side Panel (replaces modal) -->
         <aside id="task-details-panel" class="hidden bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 flex-col" style="width: 450px;">
             <!-- Panel content will be injected here, similar to the old modal -->
-            <div class="flex-none flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-800">
-                <h3 id="panel-heading" class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <div class="flex-none flex max-h-[40%] justify-between items-start gap-2 p-4 border-b border-slate-200 dark:border-slate-800">
+                <h3 id="panel-heading" class="min-w-0 min-h-0 self-stretch overflow-y-auto flex-1 text-base font-bold text-slate-900 dark:text-white flex items-start gap-2">
                     <!-- Heading set by JS -->
                 </h3>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-none items-center gap-2">
                     <span id="task-panel-actions"></span>
                     <button onclick="closeDetailsPanel()" class="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors">
                         <i class="fa-solid fa-xmark text-lg"></i>
@@ -1682,6 +1683,7 @@
                     window.updateConnectionUI();
                     await window.loadBoardConfigFromCloud();
                     await window.loadTasksFromCloud();
+                    await window.deepLinks.restore();
                     window.showToast(window.i18n.text('auth.loginSuccess', 'Erfolgreich angemeldet!'), 'success');
                     hideLoginModal();
                 } catch (error) {
@@ -1756,6 +1758,7 @@
         import { calculateKanbanKpis, renderTaskDistribution, renderFlowChart } from './kanban-kpis.js?v=6';
         import { aggregateBudgetKpis, renderBudgetKpis as renderBudgetKpisView, openBillingReportModal } from './budget-kpis.js?v=5';
         import { groupTasksForTable, filterTasksForTable, compareTasksForTable, tableExportRows, executeTableBulk, projectStatusTargets, partitionTasksByProject, hierarchyBulkTargets } from './task-table.js?v=9';
+        import { readDeepLink, deepLinkUrl } from './deep-links.js?v=1';
         const t = window.i18n.text;
         window.currentUser = null;
         let selectedDescriptionImage = null;
@@ -2010,6 +2013,7 @@
                 updateConnectionUI();
                 await loadBoardConfigFromCloud();
                 await loadTasksFromCloud();
+                await window.deepLinks.restore();
                 showToast(t('auth.guestSuccess', 'Als Gast angemeldet!'), 'success');
             } catch (error) {
                 console.error('Guest login failed:', error);
@@ -2019,6 +2023,7 @@
 
         window.logoutFromFirebase = async function() {
             if (window.viewTabs?.current() === 'list' && !window.hierarchyView.leave()) return;
+            if (!closeHierarchyEntityPanel()) return;
             try {
                 await window.AuthAPI.logout();
                 window.currentUser = null;
@@ -2794,8 +2799,22 @@
             saveToStorage('kanban_activeProjectBoard', activeProjectBoardId);
             updateProjectBoardControls();
             renderBoard();
-            if (!activeProjectBoardId) return true;
-            return await loadProjectBoard(activeProjectBoardId);
+            const loaded = !activeProjectBoardId || await loadProjectBoard(activeProjectBoardId);
+            if (loaded) {
+                if (selectedTaskId && !document.getElementById('task-details-panel').classList.contains('hidden'))
+                    window.deepLinks.set('task', selectedTaskId);
+                else if (!hierarchySidePanel.classList.contains('hidden')) {
+                    const link = readDeepLink(window.location.href);
+                    if (link) window.deepLinks.set(link.kind, link.id);
+                }
+                else if (activeProjectBoardId)
+                    window.deepLinks.set('project', activeProjectBoardId);
+                else if (activeCustomerId)
+                    window.deepLinks.set('customer', activeCustomerId);
+                else
+                    window.deepLinks.set(null, null);
+            }
+            return loaded;
         };
 
         function hierarchyOptions(select, items, selected) {
@@ -5420,6 +5439,198 @@
             return closeDetailsPanel() !== false;
         }
 
+        let deepLinkPending = new URL(window.location.href).searchParams.has('item') ||
+            new URL(window.location.href).searchParams.has('id');
+        let restoringDeepLink = false;
+        let deepLinkRestorePromise = null;
+
+        function currentDeepLinkUrl(kind, id) {
+            return deepLinkUrl(window.location.href, {
+                kind, id, view: window.viewTabs?.current() || 'kanban',
+                customer: activeCustomerId, project: activeProjectBoardId
+            });
+        }
+
+        async function copyDeepLink(kind, id) {
+            const url = currentDeepLinkUrl(kind, id);
+            try {
+                if (navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(url);
+                } else {
+                    const input = document.createElement('textarea');
+                    input.value = url;
+                    input.style.position = 'fixed';
+                    input.style.opacity = '0';
+                    document.body.append(input);
+                    let copied;
+                    try {
+                        input.select();
+                        copied = document.execCommand('copy');
+                    } finally {
+                        input.remove();
+                    }
+                    if (!copied) throw new Error('Clipboard copy was rejected');
+                }
+                showToast(t('link.copied', document.documentElement.lang === 'en'
+                    ? 'Link copied to clipboard.' : 'Link in die Zwischenablage kopiert.'), 'success');
+            } catch (error) {
+                console.error('Could not copy link:', error);
+                showToast(t('link.copyFailed', document.documentElement.lang === 'en'
+                    ? 'Could not copy the link. Select the item and copy the browser address.'
+                    : 'Link konnte nicht kopiert werden. Element auswählen und Browseradresse kopieren.'), 'warning');
+            }
+        }
+
+        window.deepLinks = {
+            set(kind, id) {
+                if (restoringDeepLink || deepLinkPending) return;
+                window.history.replaceState(window.history.state, '', currentDeepLinkUrl(kind, id));
+            },
+            copy: copyDeepLink,
+            restore: restoreDeepLink
+        };
+
+        const hierarchyEditor = document.getElementById('hierarchy-entity-editor');
+        const hierarchyEditorHome = hierarchyEditor.parentElement;
+        const hierarchySidePanel = document.createElement('aside');
+        hierarchySidePanel.id = 'hierarchy-side-panel';
+        hierarchySidePanel.className = 'hidden flex-none overflow-y-auto bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 p-4';
+        hierarchySidePanel.style.width = 'min(450px, 100%)';
+        const hierarchyActions = document.createElement('button');
+        hierarchyActions.type = 'button';
+        hierarchyActions.className = 'task-actions-trigger float-right';
+        hierarchyActions.setAttribute('aria-haspopup', 'menu');
+        hierarchyActions.setAttribute('aria-expanded', 'false');
+        hierarchyActions.innerHTML = '<i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i>';
+        const updateHierarchyActionLabels = () => {
+            hierarchyActions.setAttribute('aria-label', t('hierarchy.actions', document.documentElement.lang === 'en'
+                ? 'More actions' : 'Weitere Aktionen'));
+            hierarchyClose.setAttribute('aria-label', t('common.close', 'Schließen'));
+        };
+        hierarchyActions.addEventListener('click', event => {
+            event.stopPropagation();
+            if (taskActionsTrigger === hierarchyActions) {
+                closeTaskActionsMenu();
+                return;
+            }
+            closeTaskActionsMenu();
+            const link = readDeepLink(window.location.href);
+            if (!link || link.kind === 'task') {
+                showToast(t('link.openFailed', document.documentElement.lang === 'en'
+                    ? 'The linked item could not be opened. Check the link and your access.'
+                    : 'Das verknüpfte Element konnte nicht geöffnet werden. Link und Zugriff prüfen.'), 'warning');
+                return;
+            }
+            const menu = document.createElement('div');
+            menu.className = 'task-actions-menu';
+            menu.setAttribute('role', 'menu');
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'task-actions-item';
+            item.setAttribute('role', 'menuitem');
+            item.textContent = t('link.copy', document.documentElement.lang === 'en' ? 'Copy Link' : 'Link kopieren');
+            item.addEventListener('click', () => {
+                closeTaskActionsMenu();
+                window.deepLinks.copy(link.kind, link.id);
+            });
+            menu.append(item);
+            document.body.append(menu);
+            taskActionsMenu = menu;
+            taskActionsTrigger = hierarchyActions;
+            hierarchyActions.setAttribute('aria-expanded', 'true');
+            positionTaskActionsMenu();
+            item.focus({ preventScroll: true });
+        });
+        const hierarchyClose = document.createElement('button');
+        hierarchyClose.type = 'button';
+        hierarchyClose.className = 'float-right text-slate-500 hover:text-slate-800 dark:hover:text-white';
+        hierarchyClose.textContent = '×';
+        hierarchyClose.addEventListener('click', () => {
+            if (!closeHierarchyEntityPanel()) return;
+            window.deepLinks.set(null, null);
+        });
+        hierarchySidePanel.append(hierarchyClose, hierarchyActions);
+        updateHierarchyActionLabels();
+        window.addEventListener('languagechange', updateHierarchyActionLabels);
+
+        function showHierarchyEntityPanel() {
+            const view = window.viewTabs.current();
+            if (view !== 'kanban' && view !== 'table') return;
+            document.getElementById(`${view}-panel`).append(hierarchySidePanel);
+            hierarchySidePanel.append(hierarchyEditor);
+            hierarchyEditor.classList.remove('hidden');
+            hierarchySidePanel.classList.remove('hidden');
+        }
+
+        function closeHierarchyEntityPanel() {
+            if (hierarchySidePanel.classList.contains('hidden')) return true;
+            if (!window.hierarchyView.leave()) return false;
+            closeTaskActionsMenu();
+            hierarchyEditorHome.insertBefore(hierarchyEditor, document.getElementById('hierarchy-task-panel-slot'));
+            hierarchySidePanel.classList.add('hidden');
+            return true;
+        }
+
+        let preserveHierarchyOnListSwitch = false;
+        window.beforeBoardViewChange = view => {
+            preserveHierarchyOnListSwitch = false;
+            if (hierarchySidePanel.classList.contains('hidden')) return true;
+            if (view === 'dashboard') {
+                if (!closeHierarchyEntityPanel()) return false;
+                window.deepLinks.set(null, null);
+                return true;
+            }
+            if (view === 'list') {
+                hierarchyEditorHome.insertBefore(hierarchyEditor, document.getElementById('hierarchy-task-panel-slot'));
+                hierarchySidePanel.classList.add('hidden');
+                preserveHierarchyOnListSwitch = true;
+            }
+            return true;
+        };
+
+        function restoreDeepLink() {
+            if (!deepLinkPending || !window.currentUser) return Promise.resolve();
+            if (deepLinkRestorePromise) return deepLinkRestorePromise;
+            deepLinkRestorePromise = (async () => {
+                restoringDeepLink = true;
+                try {
+                    const link = readDeepLink(window.location.href);
+                    if (!link) return;
+                    await loadProjectBoardOptions();
+                    if (link.customer && !boardCustomers.some(customer => customer.id === link.customer))
+                        throw new Error('Customer context not found');
+                    if (link.project && !projectBoardOptions.some(project => project.id === link.project))
+                        throw new Error('Project context not found');
+                    await window.selectBoardCustomer(link.customer);
+                    if (!await window.selectProjectBoard(link.project))
+                        throw new Error('Project board could not be loaded');
+                    if (link.kind === 'task' && window.viewTabs.current() !== 'list') {
+                        const task = tasks.find(item => item.id === link.id);
+                        if (!task) throw new Error('Task not found');
+                        document.getElementById('filter-archived').checked = !!task.isArchived;
+                        renderBoard();
+                        window.selectTask(link.id);
+                    } else {
+                        if (!await window.hierarchyView.openDeepLink(link.kind, link.id, {
+                            preserveBoardContext: window.viewTabs.current() !== 'list'
+                        }))
+                            throw new Error('Linked item not found');
+                        if (link.kind !== 'task' && window.viewTabs.current() !== 'list')
+                            showHierarchyEntityPanel();
+                    }
+                } catch (error) {
+                    console.error('Could not open deep link:', error);
+                    showToast(t('link.openFailed', document.documentElement.lang === 'en'
+                        ? 'The linked item could not be opened. Check the link and your access.'
+                        : 'Das verknüpfte Element konnte nicht geöffnet werden. Link und Zugriff prüfen.'), 'warning');
+                } finally {
+                    restoringDeepLink = false;
+                    deepLinkPending = false;
+                }
+            })().finally(() => { deepLinkRestorePromise = null; });
+            return deepLinkRestorePromise;
+        }
+
         let taskActionsMenu = null;
         let taskActionsTrigger = null;
 
@@ -5531,6 +5742,9 @@
                     menu.append(notice);
                     separator();
                 }
+                addAction(t('link.copy', document.documentElement.lang === 'en' ? 'Copy Link' : 'Link kopieren'),
+                    () => window.deepLinks.copy('task', task.id));
+                separator();
                 addAction(task.isArchived ? t('task.restore', 'Wiederherstellen') : t('task.archive', 'Archivieren'),
                     () => window.toggleArchiveTask(task.id, !task.isArchived));
                 separator();
@@ -5670,8 +5884,33 @@
                 await window.hierarchyView.refreshTasks();
         }
 
+        function renderTaskPanelHeading(taskId, title = '') {
+            const heading = document.getElementById('panel-heading');
+            const icon = document.createElement('i');
+            icon.className = taskId ? 'fa-solid fa-pen-to-square text-blue-500' : 'fa-solid fa-square-plus text-blue-500';
+            const content = document.createElement('span');
+            content.className = 'min-w-0 flex-1';
+            if (taskId) {
+                const id = document.createElement('span');
+                id.className = 'block break-all';
+                id.textContent = tasks.find(task => task.id === taskId)?.taskNumber || '—';
+                const taskTitle = document.createElement('span');
+                taskTitle.className = 'block break-words';
+                taskTitle.style.overflowWrap = 'anywhere';
+                taskTitle.textContent = title;
+                content.append(id, taskTitle);
+            } else {
+                content.textContent = newTaskColumn === 'Backlog'
+                    ? t('task.createBacklog', 'Neuen Backlog-Task erstellen')
+                    : t('task.create', 'Neuen Task erstellen');
+            }
+            heading.replaceChildren(icon, content);
+        }
+
         window.openAddTaskModal = async function(column = "ToDo", deliverableId = '', projectBoardColumnId = '') {
             if (!canLeaveComment()) return;
+            if (!closeHierarchyEntityPanel()) return;
+            window.deepLinks.set(null, null);
             selectDescriptionImage(null);
             newTaskColumn = column;
             newTaskProjectColumnId = '';
@@ -5690,7 +5929,7 @@
                     newTaskColumn = projectColumn.masterColumnName;
                 }
             }
-            document.getElementById('panel-heading').innerHTML = `<i class="fa-solid fa-square-plus text-blue-500"></i> ${escapeHtml(column === "Backlog" ? t('task.createBacklog', 'Neuen Backlog-Task erstellen') : t('task.create', 'Neuen Task erstellen'))}`;
+            renderTaskPanelHeading('');
             document.getElementById('task-form').reset();
             document.getElementById('task-hierarchy-section').open = window.viewTabs?.current() !== 'kanban';
             document.getElementById('task-estimated-hours').value = "";
@@ -5727,13 +5966,13 @@
             renderTaskAttachments();
             loadTaskAttachments(taskId);
 
-            document.getElementById('panel-heading').innerHTML = `<i class="fa-solid fa-pen-to-square text-blue-500"></i> ${escapeHtml(t('task.edit', 'Task bearbeiten ({id}...)', { id: task.id.slice(0,8) }))}`;
             const form = document.getElementById('task-form');
             document.getElementById('task-hierarchy-section').open = window.viewTabs?.current() !== 'kanban';
             form.querySelector('#modal-task-id').value = task.id;
             document.getElementById('task-panel-actions').replaceChildren(createTaskActionsButton(task.id));
             resetComments(task.id);
             form.querySelector('#modal-title').value = task.title;
+            renderTaskPanelHeading(task.id, task.title);
             form.querySelector('#modal-type').value = task.taskType;
             form.querySelector('#modal-owner').value = task.owner;
             form.querySelector('#modal-d365-link').value = task.d365Link || "";
@@ -5755,6 +5994,7 @@
         window.selectTask = function(taskId, event) {
             if (event && event.target.closest('button, a')) return;
             if (!canLeaveComment()) return;
+            if (!closeHierarchyEntityPanel()) return;
             if (tableBulkBusy) {
                 showToast(t('tableBulk.working', 'Bearbeitung läuft …'), 'warning');
                 return;
@@ -5764,6 +6004,7 @@
             highlightSelectedCard();
             openEditTaskModal(taskId, event); // Re-use the logic to fill the form
             openDetailsPanel();
+            window.deepLinks.set('task', taskId);
         }
 
         window.openHierarchyTask = async function(taskId) {
@@ -5811,6 +6052,7 @@
 
         window.closeDetailsPanel = function() {
             if (!canLeaveComment()) return false;
+            window.deepLinks.set(null, null);
             selectDescriptionImage(null);
             resetComments('');
             closeTaskActionsMenu();
@@ -7829,15 +8071,12 @@
                     const taskId = document.getElementById('modal-task-id').value;
                     if (taskId)
                         document.getElementById('task-panel-actions').replaceChildren(createTaskActionsButton(taskId));
-                    const heading = taskId
-                        ? t('task.edit', 'Task bearbeiten ({id}...)', { id: taskId.slice(0, 8) })
-                        : newTaskColumn === 'Backlog'
-                            ? t('task.createBacklog', 'Neuen Backlog-Task erstellen')
-                            : t('task.create', 'Neuen Task erstellen');
-                    const icon = document.createElement('i');
-                    icon.className = taskId ? 'fa-solid fa-pen-to-square text-blue-500' : 'fa-solid fa-square-plus text-blue-500';
-                    document.getElementById('panel-heading').replaceChildren(icon, document.createTextNode(` ${heading}`));
+                    renderTaskPanelHeading(taskId, document.getElementById('modal-title').value);
                 }
+            });
+            document.getElementById('modal-title').addEventListener('input', event => {
+                const taskId = document.getElementById('modal-task-id').value;
+                if (taskId) renderTaskPanelHeading(taskId, event.target.value);
             });
             groupPrimary.addEventListener('change', () => {
                 if (groupPrimary.value === 'NONE') {
@@ -7909,6 +8148,32 @@
                     });
                 }
                 renderBoard();
+                if (restoringDeepLink || deepLinkPending || !['kanban', 'table', 'list'].includes(event.detail)) return;
+                let link;
+                try {
+                    link = readDeepLink(window.location.href);
+                } catch (error) {
+                    console.error('Invalid deep link:', error);
+                    return;
+                }
+                if (!link || link.kind === 'task') return;
+                if (event.detail === 'list' && preserveHierarchyOnListSwitch) {
+                    preserveHierarchyOnListSwitch = false;
+                } else if (event.detail !== 'list' && !hierarchySidePanel.classList.contains('hidden')) {
+                    showHierarchyEntityPanel();
+                } else {
+                    window.hierarchyView.openDeepLink(link.kind, link.id, {
+                        preserveBoardContext: event.detail !== 'list'
+                    }).then(opened => {
+                        if (opened && window.viewTabs.current() === event.detail && event.detail !== 'list')
+                            showHierarchyEntityPanel();
+                    }).catch(error => {
+                        console.error('Could not open linked item:', error);
+                        showToast(t('link.openFailed', document.documentElement.lang === 'en'
+                            ? 'The linked item could not be opened. Check the link and your access.'
+                            : 'Das verknüpfte Element konnte nicht geöffnet werden. Link und Zugriff prüfen.'), 'warning');
+                    });
+                }
             });
             window.addEventListener('click', () => {
                 closeTaskActionsMenu();
@@ -7922,6 +8187,7 @@
 
             await initAuth();
             await authReady;
+            await window.deepLinks.restore();
 
             // Initial data load and render
             updateAllDropdowns();

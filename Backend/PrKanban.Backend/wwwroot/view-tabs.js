@@ -43,6 +43,7 @@
     function show(view, updateUrl = true) {
         if (view === 'projects') view = 'list';
         if (!Object.hasOwn(panels, view) || view === active) return false;
+        if (window.beforeBoardViewChange?.(view) === false) return false;
         if (active === 'list' && !window.hierarchyView.leave()) return false;
         placeTaskPanel(view);
         active = view;

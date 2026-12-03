@@ -15,6 +15,8 @@ let editing = null;
 let dirty = false;
 let saving = false;
 let activation = 0;
+let activationPromise = null;
+let entityMenu = null;
 let selectedItemKey = null;
 let taskPanelReturnItemKey = null;
 let draggedItem = null;
@@ -102,6 +104,73 @@ function entityIcon(kind) {
     container.append(iconElement);
     return container;
 }
+
+function closeEntityMenu(restoreFocus = false) {
+    if (!entityMenu) return;
+    const { menu, trigger } = entityMenu;
+    entityMenu = null;
+    menu.remove();
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) trigger.focus();
+}
+
+function entityMenuButton(kind, item) {
+    const label = t('common.moreActions', 'Weitere Aktionen');
+    const trigger = action(`${label}: ${item.name}`, ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'], () => {
+        const alreadyOpen = entityMenu?.trigger === trigger;
+        closeEntityMenu();
+        if (alreadyOpen) return;
+        const menu = document.createElement('div');
+        menu.className = 'task-actions-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', `${label}: ${item.name}`);
+        const copy = button(t('link.copy', document.documentElement.lang === 'en' ? 'Copy Link' : 'Link kopieren'), async event => {
+            event.preventDefault();
+            event.stopPropagation();
+            closeEntityMenu(true);
+            try {
+                await window.deepLinks?.copy(kind.slice(0, -1), item.id);
+            } catch (error) {
+                message(error.message || t('common.copyFailed', 'Link konnte nicht kopiert werden.'), true);
+            }
+        }, 'task-actions-item');
+        copy.setAttribute('role', 'menuitem');
+        copy.disabled = !window.deepLinks?.copy;
+        menu.append(copy);
+        document.body.append(menu);
+        const rect = trigger.getBoundingClientRect();
+        menu.style.left = `${Math.max(4, Math.min(rect.right - 180, window.innerWidth - 184))}px`;
+        menu.style.top = `${Math.max(4, Math.min(rect.bottom, window.innerHeight - menu.offsetHeight - 4))}px`;
+        entityMenu = { menu, trigger };
+        trigger.setAttribute('aria-expanded', 'true');
+        copy.focus();
+    });
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        event.preventDefault();
+        if (!entityMenu || entityMenu.trigger !== trigger) trigger.click();
+    });
+    return trigger;
+}
+
+window.addEventListener('click', event => {
+    if (entityMenu && !entityMenu.menu.contains(event.target) && !entityMenu.trigger.contains(event.target))
+        closeEntityMenu();
+});
+window.addEventListener('keydown', event => {
+    if (!entityMenu) return;
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        closeEntityMenu(true);
+    } else if (event.key === 'Tab') {
+        closeEntityMenu(true);
+    } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        entityMenu.menu.querySelector('button').focus();
+    }
+});
 
 function treeNode(kind, item, depth, children, childLabel, childCount = children.length) {
     const node = document.createElement('details');
@@ -208,6 +277,7 @@ function treeNode(kind, item, depth, children, childLabel, childCount = children
     }
     const edit = admin ? t('common.edit', 'Bearbeiten') : t('hierarchy.view', 'Anzeigen');
     actions.append(action(`${edit}: ${item.name}`, ['M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16v4', 'M13 7l4 4'], () => select(kind, item)));
+    actions.append(entityMenuButton(kind, item));
     row.append(actions);
     node.append(row, ...children);
     return node;
@@ -252,6 +322,7 @@ function taskRow(task, depth = 3) {
 }
 
 function renderTree() {
+    closeEntityMenu();
     const tree = document.getElementById('tree');
     tree.replaceChildren();
     if (!hierarchyLoaded) return;
@@ -449,11 +520,11 @@ async function loadTreeTasks() {
 function select(kind, item = null, parentId = '') {
     if (kind === 'deliverables' && !item && !data.projects.find(project => project.id === parentId)?.shortKey) {
         message(t('hierarchy.projectKeyRequired', 'Bitte zuerst in Kunden und Projekte ein Projektkürzel hinterlegen.'), true);
-        return;
+        return false;
     }
-    if (!discardChanges()) return;
-    if (window.viewTabs.current() === 'list' && !document.getElementById('task-details-panel').classList.contains('hidden'))
-        window.closeDetailsPanel();
+    if (!discardChanges()) return false;
+    if (!document.getElementById('task-details-panel').classList.contains('hidden') &&
+        window.closeDetailsPanel() === false) return false;
     dirty = false;
     selectedItemKey = item ? `${kind}:${item.id}` : null;
     document.querySelectorAll('#tree [data-item-key]').forEach(row => {
@@ -526,6 +597,8 @@ function select(kind, item = null, parentId = '') {
     if (kind === 'deliverables' && item?.id) loadDeliverableActualHours(item.id);
     updateEstimateOverview();
     if (admin) form.elements.name.focus();
+    window.deepLinks?.set(item ? kind.slice(0, -1) : null, item?.id || null);
+    return true;
 }
 
 form.addEventListener('input', event => {
@@ -741,7 +814,16 @@ form.addEventListener('submit', async event => {
 window.addEventListener('languagechange', () => { renderTree(); });
 window.addEventListener('tasktypecolorschanged', () => { renderTree(); });
 
-async function activate() {
+function activate() {
+    if (activationPromise) return activationPromise;
+    const pending = loadHierarchy().finally(() => {
+        if (activationPromise === pending) activationPromise = null;
+    });
+    activationPromise = pending;
+    return pending;
+}
+
+async function loadHierarchy() {
     const requestId = ++activation;
     await window.i18n.ready;
     if (requestId !== activation) return;
@@ -776,6 +858,7 @@ async function activate() {
 function reset() {
     dirty = false;
     activation++;
+    activationPromise = null;
     hierarchyLoaded = false;
     data = { customers: [], projects: [], deliverables: [] };
     treeTasks = [];
@@ -858,5 +941,68 @@ function setAllExpanded(expanded) {
     renderTree();
 }
 
-window.hierarchyView = { activate, leave, reset, refreshTasks, returnFromTaskEditor, render: renderTree, setAllExpanded };
+// Sidebar restoration can preserve shared board filters even if they hide the target's tree row.
+async function openDeepLink(kind, id, { preserveBoardContext = false } = {}) {
+    const collections = { customer: 'customers', project: 'projects', deliverable: 'deliverables', task: 'tasks' };
+    const collection = Object.hasOwn(collections, kind) ? collections[kind] : null;
+    if (!collection || !id || saving) return false;
+    if (activationPromise) await activationPromise;
+    else if (!hierarchyLoaded) await activate();
+    if (!hierarchyLoaded || saving) return false;
+    const item = (kind === 'task' ? treeTasks : data[collection]).find(candidate => candidate.id === id);
+    if (!item) return false;
+    const requestId = activation;
+    const deliverable = kind === 'task' ? data.deliverables.find(candidate => candidate.id === item.deliverableId) : null;
+    const project = kind === 'project' ? item :
+        (kind === 'deliverable' || deliverable) ? data.projects.find(candidate => candidate.id === (deliverable || item).projectId) : null;
+    const customerId = kind === 'customer' ? id : project?.customerId;
+    try {
+        // Reopening the current entity must not reset its unsaved form.
+        if (selectedItemKey !== `${collection}:${id}`) {
+            if (kind === 'task') {
+                if (!window.openHierarchyTask) return false;
+                const previousSelection = selectedItemKey;
+                const previousReturnItem = taskPanelReturnItemKey;
+                const previousDirty = dirty;
+                if (!prepareTaskEditor(`tasks:${id}`)) return false;
+                let opened = false;
+                try {
+                    opened = await window.openHierarchyTask(id) !== false;
+                } finally {
+                    if (!opened && requestId === activation) {
+                        selectedItemKey = previousSelection;
+                        taskPanelReturnItemKey = previousReturnItem;
+                        dirty = dirty || previousDirty;
+                        updateSelectedTreeRows();
+                    }
+                }
+                if (!opened) return false;
+                if (requestId !== activation) return false;
+            } else if (!select(collection, item)) return false;
+        }
+        if (!preserveBoardContext) {
+            const view = window.getHierarchyBoardView();
+            if (view.customerId && view.customerId !== customerId) await window.selectBoardCustomer('');
+            const currentView = window.getHierarchyBoardView();
+            if (currentView.projectId && (kind === 'customer' || currentView.projectId !== project?.id))
+                await window.selectProjectBoard('');
+        }
+        if (requestId !== activation) return false;
+        if (customerId) expandedNodes.set(`customers:${customerId}`, true);
+        if (project) expandedNodes.set(`projects:${project.id}`, true);
+        if (deliverable) expandedNodes.set(`deliverables:${deliverable.id}`, true);
+        expandedNodes.set(`${collection}:${id}`, true);
+        renderTree();
+        const row = [...tree.querySelectorAll('[data-item-key]')]
+            .find(candidate => candidate.dataset.itemKey === `${collection}:${id}`);
+        row?.querySelector('.tree-name')?.focus();
+        row?.scrollIntoView?.({ block: 'nearest' });
+        return true;
+    } catch (error) {
+        message(error.message || t('hierarchy.loadFailed', 'Struktur konnte nicht geladen werden.'), true);
+        return false;
+    }
+}
+
+window.hierarchyView = { activate, leave, reset, refreshTasks, returnFromTaskEditor, render: renderTree, setAllExpanded, openDeepLink };
 })();

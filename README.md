@@ -20,6 +20,12 @@ dotnet run --project Backend\PrKanban.Backend\PrKanban.Backend.csproj --launch-p
 Open [http://localhost:5000](http://localhost:5000). Swagger is available at
 `http://localhost:5000/swagger` in Development.
 
+## Sharing links
+
+Select a task, customer, project or deliverable and copy the browser address,
+or use **Copy link** in its actions menu. Links retain the selected view and
+board context. Recipients must sign in and have access to the linked item.
+
 ## Documentation
 
 - [Backend and API](Backend/PrKanban.Backend/README.md)

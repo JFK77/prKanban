@@ -9,7 +9,7 @@ const end = html.indexOf('        window.createTaskActionsButton = createTaskAct
 assert.ok(start >= 0 && end > start);
 const code = html.slice(start, end) + '\nwindow.create = createTaskActionsButton;';
 
-function harness(task, projectBoard = null) {
+function harness(task, projectBoard = null, language = 'en') {
     class Element {
         constructor() { this.children = []; this.attributes = {}; this.listeners = {}; this.style = {}; this.isConnected = true; }
         setAttribute(name, value) { this.attributes[name] = value; }
@@ -27,10 +27,11 @@ function harness(task, projectBoard = null) {
         manualMoveTask: (...args) => calls.push(['master', ...args]),
         manualMoveProjectTask: (...args) => calls.push(['project', ...args]),
         toggleArchiveTask: (...args) => calls.push(['archive', ...args]),
-        deleteTask: (...args) => calls.push(['delete', ...args])
+        deleteTask: (...args) => calls.push(['delete', ...args]),
+        deepLinks: { copy: (...args) => calls.push(['copy', ...args]) }
     };
     runInNewContext(code, {
-        window, document: { createElement: () => new Element(), body, documentElement: { lang: 'en' } },
+        window, document: { createElement: () => new Element(), body, documentElement: { lang: language } },
         getTaskById: () => task, workflowPaths: { Feature: { path: ['ToDo', 'Done'] } },
         activeProjectBoardId: projectBoard ? 'project' : '', activeProjectBoard: projectBoard,
         t: (key, fallback) => fallback, getColLabel: column => column, showToast() {}
@@ -44,9 +45,12 @@ test('master-board actions omit the current lane and move the correct task', () 
     const h = harness({ id: 'one', title: 'Task one', taskType: 'Feature', column: 'ToDo', subColumn: 'Doing' });
     assert.equal(h.trigger.attributes['aria-label'], 'Task actions: Task one');
     assert.deepEqual(h.items.map(item => item.textContent),
-        ['Backlog', 'ToDo (Done)', 'Done (Doing)', 'Done (Done)', 'Archivieren', 'Endgültig Löschen']);
+        ['Backlog', 'ToDo (Done)', 'Done (Doing)', 'Done (Done)', 'Copy Link', 'Archivieren', 'Endgültig Löschen']);
     h.items[1].listeners.click();
     assert.deepEqual(h.calls, [['master', 'one', 'ToDo', 'Done']]);
+    const copy = harness({ id: 'one', title: 'Task one', taskType: 'Feature', column: 'ToDo', subColumn: 'Doing' });
+    copy.items.find(item => item.textContent === 'Copy Link').listeners.click();
+    assert.deepEqual(copy.calls, [['copy', 'task', 'one']]);
 });
 
 test('project destinations use project column IDs and archived tasks only offer restore and delete', () => {
@@ -56,12 +60,12 @@ test('project destinations use project column IDs and archived tasks only offer 
     ] };
     const task = { id: 'two', title: 'Task two', taskType: 'Feature', projectId: 'project', projectBoardColumnId: 'a', subColumn: 'Doing' };
     const h = harness(task, project);
-    assert.deepEqual(h.items.map(item => item.textContent), ['Work (Done)', 'Finish', 'Archivieren', 'Endgültig Löschen']);
+    assert.deepEqual(h.items.map(item => item.textContent), ['Work (Done)', 'Finish', 'Copy Link', 'Archivieren', 'Endgültig Löschen']);
     h.items[0].listeners.click();
     assert.deepEqual(h.calls, [['project', 'two', 'a', 'Done']]);
     const archived = harness({ ...task, isArchived: true }, project);
-    assert.deepEqual(archived.items.map(item => item.textContent), ['Wiederherstellen', 'Endgültig Löschen']);
-    archived.items[0].listeners.click();
+    assert.deepEqual(archived.items.map(item => item.textContent), ['Copy Link', 'Wiederherstellen', 'Endgültig Löschen']);
+    archived.items[1].listeners.click();
     assert.deepEqual(archived.calls, [['archive', 'two', false]]);
 });
 
@@ -70,6 +74,12 @@ test('a task outside the selected project is not offered invalid project moves',
         { id: 'other', title: 'Other task', taskType: 'Feature', projectId: 'other-project' },
         { columns: [{ id: 'a', name: 'Work', masterColumnName: 'ToDo' }] }
     );
-    assert.deepEqual(h.items.map(item => item.textContent), ['Archivieren', 'Endgültig Löschen']);
+    assert.deepEqual(h.items.map(item => item.textContent), ['Copy Link', 'Archivieren', 'Endgültig Löschen']);
     assert.ok(h.menu.children.some(item => item.textContent === "Select this task's project board to move it."));
+});
+
+test('copy link action uses the selected language', () => {
+    const task = { id: 'one', title: 'Task one', taskType: 'Feature', column: 'ToDo', subColumn: 'Doing' };
+    assert.ok(harness(task, null, 'de').items.some(item => item.textContent === 'Link kopieren'));
+    assert.ok(harness(task, null, 'en').items.some(item => item.textContent === 'Copy Link'));
 });
