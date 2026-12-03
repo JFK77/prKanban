@@ -530,6 +530,27 @@ const BoardWipLimitsAPI = {
   }
 };
 
+const TaskCommentAPI = {
+  async request(taskId, id = '', options = {}) {
+    const url = `${API_BASE}/tasks/${encodeURIComponent(taskId)}/comments${id ? `/${encodeURIComponent(id)}` : ''}`;
+    const response = await fetch(url, {
+      credentials: 'include',
+      ...options,
+      headers: options.body ? { 'Content-Type': 'application/json' } : {}
+    });
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') || '';
+      const problem = contentType.includes('json') ? await response.json() : null;
+      throw new Error(problem?.detail || problem?.title || `Comment request failed (${response.status})`);
+    }
+    return response.status === 204 ? null : response.json();
+  },
+  list(taskId) { return this.request(taskId); },
+  create(taskId, body) { return this.request(taskId, '', { method: 'POST', body: JSON.stringify({ body }) }); },
+  update(taskId, id, body) { return this.request(taskId, id, { method: 'PUT', body: JSON.stringify({ body }) }); },
+  remove(taskId, id) { return this.request(taskId, id, { method: 'DELETE' }); }
+};
+
 const TaskTypeAPI = {
   async request(path = '', options = {}) {
     const response = await fetch(`${API_BASE}/task-types${path}`, {
@@ -567,8 +588,9 @@ if (typeof window !== 'undefined') {
   window.BoardConfigAPI = BoardConfigAPI;
   window.BoardWipLimitsAPI = BoardWipLimitsAPI;
   window.TaskTypeAPI = TaskTypeAPI;
+  window.TaskCommentAPI = TaskCommentAPI;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { AuthAPI, TaskAPI, ProjectBoardAPI, BoardConfigAPI, BoardWipLimitsAPI, TaskTypeAPI };
+  module.exports = { AuthAPI, TaskAPI, ProjectBoardAPI, BoardConfigAPI, BoardWipLimitsAPI, TaskTypeAPI, TaskCommentAPI };
 }

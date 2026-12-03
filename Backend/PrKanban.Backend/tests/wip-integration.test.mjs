@@ -125,7 +125,8 @@ test('shared board settings migrate, persist across users and restart, and valid
     `);
     const migrations = (await readdir(join(backend, 'Migrations')))
         .filter(name => /^\d{14}_.*\.cs$/.test(name) && !name.endsWith('.Designer.cs') &&
-            !name.endsWith('_AddSharedBoardWipLimits.cs') && !name.endsWith('_AddSharedTaskTypes.cs'));
+            !name.endsWith('_AddSharedBoardWipLimits.cs') && !name.endsWith('_AddSharedTaskTypes.cs') &&
+            !name.endsWith('_AddTaskComments.cs'));
     const record = before.prepare('INSERT INTO "__EFMigrationsHistory" VALUES (?, ?)');
     for (const migration of migrations) record.run(migration.slice(0, -3), '10.0.15');
     before.close();
@@ -145,6 +146,34 @@ test('shared board settings migrate, persist across users and restart, and valid
     roleDb.close();
     const first = await login('one@example.test');
     const second = await login('two@example.test');
+
+    const commentsUrl = '/api/v1/tasks/legacy-task/comments';
+    assert.equal((await request(commentsUrl)).status, 401);
+    assert.equal((await request('/api/v1/tasks/missing/comments', { cookie: first })).status, 404);
+    assert.equal((await request(commentsUrl, { method: 'POST', cookie: first, body: { body: '<p>&nbsp;</p>' } })).status, 400);
+    assert.equal((await request(commentsUrl, { method: 'POST', cookie: first, body: { body: '<script>alert(1)</script>' } })).status, 400);
+    const createdResponse = await request(commentsUrl, { method: 'POST', cookie: first, body: {
+        body: '<p><strong>Hello</strong><script>alert(1)</script><img src="/api/v1/tasks/legacy-task/attachments/image/content" width="100" onerror="alert(1)"></p>'
+    } });
+    assert.equal(createdResponse.status, 201);
+    const comment = await createdResponse.json();
+    assert.ok(createdResponse.headers.get('location').endsWith(comment.id));
+    assert.equal(comment.createdAt, comment.updatedAt);
+    assert.match(comment.body, /<strong>Hello<\/strong>/);
+    assert.match(comment.body, /width="100"/);
+    assert.doesNotMatch(comment.body, /script|onerror/);
+    let sharedComments = await (await request(commentsUrl, { cookie: second })).json();
+    assert.equal(sharedComments.length, 1);
+    assert.equal(sharedComments[0].id, comment.id);
+    assert.equal((await request(`/api/v1/tasks/other/comments/${comment.id}`, { cookie: second })).status, 404);
+    const edited = await request(`${commentsUrl}/${comment.id}`, {
+        method: 'PUT', cookie: second, body: { body: '<p><em>Edited</em></p>' }
+    });
+    assert.equal(edited.status, 200);
+    const editedComment = await edited.json();
+    assert.equal(editedComment.userId, comment.userId);
+    assert.equal(editedComment.createdAt, comment.createdAt);
+    assert.match(editedComment.body, /<em>Edited<\/em>/);
 
     const typesUrl = '/api/v1/task-types';
     const getTypes = async cookie => (await (await request(typesUrl, { cookie })).json());
@@ -224,6 +253,10 @@ test('shared board settings migrate, persist across users and restart, and valid
     await stop();
     await start();
     const afterRestart = await login('one@example.test');
+    sharedComments = await (await request(commentsUrl, { cookie: afterRestart })).json();
+    assert.equal(sharedComments[0].id, comment.id);
+    assert.equal((await request(`${commentsUrl}/${comment.id}`, { method: 'DELETE', cookie: afterRestart })).status, 204);
+    assert.equal((await request(`${commentsUrl}/${comment.id}`, { method: 'DELETE', cookie: afterRestart })).status, 404);
     types = await getTypes(afterRestart);
     assert.ok(types.some(type => type.name === 'Renamed / Legacy' && type.color === '#abcdef'));
     assert.ok(!types.some(type => type.name === custom.name));
@@ -238,4 +271,10 @@ test('shared board settings migrate, persist across users and restart, and valid
     limits = (await (await request('/api/v1/board-wip-limits', { cookie: afterRestart })).json()).limits;
     assert.equal(Object.hasOwn(limits, 'project:project1:column1:All'), false);
     assert.equal(limits['project:project2:column2:Doing'], 8);
+
+    assert.equal((await request(commentsUrl, { method: 'POST', cookie: afterRestart, body: { body: 'Cascade test' } })).status, 201);
+    const cascadeDb = new DatabaseSync(databasePath);
+    cascadeDb.exec(`PRAGMA foreign_keys = ON; DELETE FROM "Tasks" WHERE "Id" = 'legacy-task';`);
+    assert.equal(cascadeDb.prepare('SELECT COUNT(*) AS count FROM "TaskComments"').get().count, 0);
+    cascadeDb.close();
 });

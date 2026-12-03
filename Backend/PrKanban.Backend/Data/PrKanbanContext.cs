@@ -19,6 +19,7 @@ namespace PrKanban.Data
         public DbSet<TaskStatusEvent> TaskStatusEvents { get; set; }
 
         public DbSet<TaskAttachment> TaskAttachments { get; set; }
+        public DbSet<TaskComment> TaskComments { get; set; }
         public DbSet<TimeEntry> TimeEntries { get; set; }
         public DbSet<Customer> Customers { get; set; }
         public DbSet<Project> Projects { get; set; }
@@ -237,6 +238,20 @@ namespace PrKanban.Data
                     .WithMany()
                     .HasForeignKey(e => e.TaskId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<TaskComment>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Id).HasMaxLength(32);
+                entity.Property(e => e.TaskId).IsRequired();
+                entity.Property(e => e.UserId).IsRequired();
+                entity.Property(e => e.Body).IsRequired().HasMaxLength(200000);
+                entity.Property(e => e.CreatedAt).IsRequired();
+                entity.Property(e => e.UpdatedAt).IsRequired();
+                entity.HasIndex(e => new { e.TaskId, e.CreatedAt });
+                entity.HasOne<Task>().WithMany().HasForeignKey(e => e.TaskId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(e => e.User).WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Restrict);
             });
 
             modelBuilder.Entity<TimeEntry>(entity =>

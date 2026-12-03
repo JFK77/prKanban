@@ -24,7 +24,7 @@
     <!-- FontAwesome for icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- API Client (must load before other scripts) -->
-    <script src="api-client.js?v=shared-types-1"></script>
+    <script src="api-client.js?v=comments-1"></script>
     <script src="i18n.js?v=3" defer></script>
     <link rel="stylesheet" href="hierarchy.css?v=task-table-14">
     <script src="hierarchy.js?v=customer-filter-07" defer></script>
@@ -151,15 +151,15 @@
             background-color: #1e293b !important; /* slate-800 */
         }
         /* --- Simple Rich Text Editor --- */
-        #modal-description {
+        #modal-description, #comment-editor {
             min-height: 120px;
             outline: none;
         }
-        #modal-description img {
+        #modal-description img, #comment-editor img, .comment-body img {
             max-width: 100%;
             height: auto;
         }
-        #description-image-resizer {
+        .rich-image-resizer {
             position: absolute;
             border: 1px solid #2563eb;
             pointer-events: none;
@@ -178,15 +178,15 @@
         }
         .description-image-handle.top { top: -5px; cursor: nesw-resize; }
         .description-image-handle.bottom { bottom: -5px; cursor: nwse-resize; }
-        #modal-description ul {
+        #modal-description ul, #comment-editor ul, .comment-body ul {
             list-style: disc;
             padding-left: 1.5rem;
         }
-        #modal-description ol {
+        #modal-description ol, #comment-editor ol, .comment-body ol {
             list-style: decimal;
             padding-left: 1.5rem;
         }
-        #modal-description a {
+        #modal-description a, #comment-editor a, .comment-body a {
             color: #2563eb;
             text-decoration: underline;
             cursor: pointer;
@@ -983,7 +983,7 @@
                             </div>
                             <div id="description-editor-container" class="relative">
                                 <div id="modal-description" contenteditable="true" class="w-full p-3 text-sm text-slate-800 dark:text-white"></div>
-                                <div id="description-image-resizer" hidden>
+                                <div id="description-image-resizer" class="rich-image-resizer" hidden>
                                     <button type="button" class="description-image-handle top" aria-label="Bildgröße ändern" title="Bildgröße ändern" data-i18n-aria-label="task.resizeImage" data-i18n-title="task.resizeImage"></button>
                                     <button type="button" class="description-image-handle bottom" aria-label="Bildgröße ändern" title="Bildgröße ändern" data-i18n-aria-label="task.resizeImage" data-i18n-title="task.resizeImage"></button>
                                 </div>
@@ -1050,6 +1050,40 @@
                         </div>
                     </div>
                 </form>
+                <section id="task-comments-section" class="mt-6 border-t border-slate-200 pt-4 dark:border-slate-700">
+                    <h4 data-i18n="comments.title" class="mb-4 text-sm font-semibold">Kommentare</h4>
+                    <p id="comment-save-task-first" data-i18n="comments.saveTaskFirst" class="hidden text-sm text-slate-500">Task zuerst speichern, um Kommentare hinzuzufügen.</p>
+                    <div id="comments-content" class="space-y-4">
+                        <form id="comment-form" class="space-y-2">
+                            <label for="comment-editor" data-i18n="comments.new" class="block text-xs font-medium text-slate-600 dark:text-slate-300">Kommentar hinzufügen</label>
+                            <div class="bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus-within:ring-2 focus-within:ring-blue-500 overflow-hidden">
+                                <div class="flex items-center border-b border-slate-300 dark:border-slate-700 divide-x divide-slate-300 dark:divide-slate-700">
+                                    <button type="button" class="toolbar-btn" onmousedown="event.preventDefault(); formatDoc('bold')" title="Fett" data-i18n-title="task.bold"><i class="fa-solid fa-bold"></i></button>
+                                    <button type="button" class="toolbar-btn" onmousedown="event.preventDefault(); formatDoc('italic')" title="Kursiv" data-i18n-title="task.italic"><i class="fa-solid fa-italic"></i></button>
+                                    <button type="button" class="toolbar-btn" onmousedown="event.preventDefault(); formatDoc('underline')" title="Unterstrichen" data-i18n-title="task.underline"><i class="fa-solid fa-underline"></i></button>
+                                    <button type="button" class="toolbar-btn" onmousedown="event.preventDefault(); formatDoc('insertUnorderedList')" title="Aufzählungsliste" data-i18n-title="task.bulletedList"><i class="fa-solid fa-list-ul"></i></button>
+                                    <button type="button" class="toolbar-btn" onmousedown="event.preventDefault(); formatDoc('insertOrderedList')" title="Nummerierte Liste" data-i18n-title="task.numberedList"><i class="fa-solid fa-list-ol"></i></button>
+                                    <button type="button" class="toolbar-btn" onmousedown="event.preventDefault()" onclick="insertDescriptionLink('comment-editor')" title="Link einfügen" data-i18n-title="task.insertLink"><i class="fa-solid fa-link"></i></button>
+                                    <button type="button" class="toolbar-btn" onmousedown="event.preventDefault(); formatDoc('removeFormat')" title="Formatierung entfernen" data-i18n-title="task.clearFormatting"><i class="fa-solid fa-text-slash"></i></button>
+                                </div>
+                                <div id="comment-editor-container" class="relative">
+                                    <div id="comment-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Kommentar hinzufügen" data-i18n-aria-label="comments.new" class="w-full p-3 text-sm text-slate-800 dark:text-white"></div>
+                                    <div id="comment-image-resizer" class="rich-image-resizer" hidden>
+                                        <button type="button" class="description-image-handle top" aria-label="Bildgröße ändern" data-i18n-aria-label="task.resizeImage"></button>
+                                        <button type="button" class="description-image-handle bottom" aria-label="Bildgröße ändern" data-i18n-aria-label="task.resizeImage"></button>
+                                    </div>
+                                </div>
+                            </div>
+                            <p data-i18n="comments.pasteHint" class="text-[11px] text-slate-500 dark:text-slate-400">Bilder können direkt in den Kommentar eingefügt und in der Größe geändert werden.</p>
+                            <p id="comment-upload-status" class="hidden text-xs text-slate-500" role="status" data-i18n="comments.imageUploading">Bild wird hochgeladen …</p>
+                            <div class="flex gap-2">
+                                <button id="comment-submit" type="submit" data-i18n="comments.save" class="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500">Kommentar speichern</button>
+                                <button id="comment-cancel" type="button" data-i18n="common.cancel" class="hidden rounded-lg border px-3 py-2 text-xs">Abbrechen</button>
+                            </div>
+                        </form>
+                        <div id="comment-list" class="space-y-4" aria-live="polite"></div>
+                    </div>
+                </section>
                 </div><!-- end task-panel-tab-details -->
                 
                 <!-- Time Tracking Tab -->
@@ -1722,6 +1756,7 @@
         const t = window.i18n.text;
         window.currentUser = null;
         let selectedDescriptionImage = null;
+        let selectedImageEditor = null;
         let descriptionImageObserver = null;
         let pendingTaskUploads = [];
         let pendingUploadTaskId = null;
@@ -1739,26 +1774,29 @@
         }
 
         function positionDescriptionImageResizer() {
-            const editor = document.getElementById('modal-description');
-            const overlay = document.getElementById('description-image-resizer');
+            const editor = selectedImageEditor;
+            const overlay = editor?.parentElement.querySelector('.rich-image-resizer');
+            if (!editor || !overlay) return;
             if (!selectedDescriptionImage || !editor.contains(selectedDescriptionImage)) {
                 selectDescriptionImage(null);
                 return;
             }
             const imageRect = selectedDescriptionImage.getBoundingClientRect();
-            const containerRect = document.getElementById('description-editor-container').getBoundingClientRect();
+            const containerRect = editor.parentElement.getBoundingClientRect();
             overlay.style.left = `${imageRect.left - containerRect.left}px`;
             overlay.style.top = `${imageRect.top - containerRect.top}px`;
             overlay.style.width = `${imageRect.width}px`;
             overlay.style.height = `${imageRect.height}px`;
         }
 
-        function selectDescriptionImage(image) {
+        function selectDescriptionImage(image, editor = null) {
             if (selectedDescriptionImage) descriptionImageObserver?.unobserve(selectedDescriptionImage);
+            if (selectedImageEditor)
+                selectedImageEditor.parentElement.querySelector('.rich-image-resizer').hidden = true;
             selectedDescriptionImage = image;
-            const overlay = document.getElementById('description-image-resizer');
-            overlay.hidden = !image;
+            selectedImageEditor = image ? editor : null;
             if (image) {
+                selectedImageEditor.parentElement.querySelector('.rich-image-resizer').hidden = false;
                 descriptionImageObserver?.observe(image);
                 positionDescriptionImageResizer();
             }
@@ -1766,7 +1804,7 @@
 
         function setDescriptionImageWidth(width) {
             if (!selectedDescriptionImage) return;
-            const editor = document.getElementById('modal-description');
+            const editor = selectedImageEditor;
             const style = window.getComputedStyle(editor);
             const availableWidth = editor.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
             const maxWidth = Math.max(1, Math.floor(availableWidth));
@@ -5231,7 +5269,7 @@
                     ? t('auth.operationArchiveTasks', 'Tasks zu archivieren')
                     : t('auth.operationRestoreTasks', 'Tasks zu wiederherstellen'))) return;
                 if (selectedTaskId === taskId) {
-                    closeDetailsPanel();
+                    if (closeDetailsPanel() === false) return;
                 }
                 try {
                     if (shouldArchive) {
@@ -5523,6 +5561,7 @@
         }
 
         window.openAddTaskModal = async function(column = "ToDo", deliverableId = '', projectBoardColumnId = '') {
+            if (!canLeaveComment()) return;
             selectDescriptionImage(null);
             newTaskColumn = column;
             newTaskProjectColumnId = '';
@@ -5549,6 +5588,7 @@
             document.getElementById('task-billing-type').value = "";
             lastProjectDefaultAssignee = '';
             document.getElementById('modal-task-id').value = "";
+            resetComments('');
             selectedTaskId = null;
             clearPendingTaskUploads();
             currentTaskAttachments = [];
@@ -5580,6 +5620,7 @@
             const form = document.getElementById('task-form');
             document.getElementById('task-hierarchy-section').open = window.viewTabs?.current() !== 'kanban';
             form.querySelector('#modal-task-id').value = task.id;
+            resetComments(task.id);
             form.querySelector('#modal-title').value = task.title;
             form.querySelector('#modal-type').value = task.taskType;
             form.querySelector('#modal-owner').value = task.owner;
@@ -5601,6 +5642,7 @@
 
         window.selectTask = function(taskId, event) {
             if (event && event.target.closest('button, a')) return;
+            if (!canLeaveComment()) return;
             if (tableBulkBusy) {
                 showToast(t('tableBulk.working', 'Bearbeitung läuft …'), 'warning');
                 return;
@@ -5656,7 +5698,9 @@
         }
 
         window.closeDetailsPanel = function() {
+            if (!canLeaveComment()) return false;
             selectDescriptionImage(null);
+            resetComments('');
             taskHierarchyRequest++;
             document.body.classList.remove('details-panel-open');
             const panel = document.getElementById('task-details-panel');
@@ -5671,6 +5715,7 @@
             clearPendingTaskUploads();
             selectedTaskId = null;
             highlightSelectedCard();
+            return true;
         }
 
         // Expose time-tracking functions to window for inline onclick handlers
@@ -5696,8 +5741,8 @@
             document.execCommand(command, false, value);
         }
 
-        window.insertDescriptionLink = function() {
-            const editor = document.getElementById('modal-description');
+        window.insertDescriptionLink = function(editorId = 'modal-description') {
+            const editor = document.getElementById(editorId);
             const selection = window.getSelection();
             const selectedRange = selection?.rangeCount && editor.contains(selection.anchorNode)
                 ? selection.getRangeAt(0).cloneRange()
@@ -6198,6 +6243,231 @@
 
         function setupOwnerCombobox() {
             setupCombobox('#modal-owner-container', 'modal-owner', 'owner-custom-dropdown', 'owner-dropdown-arrow', () => owners);
+        }
+
+        let commentTaskId = '';
+        let commentRevision = 0;
+        let commentLoadRevision = 0;
+        let commentEditingId = null;
+        let commentBaseline = '';
+        let commentUploads = 0;
+        let commentBusy = false;
+
+        function resetCommentEditor() {
+            selectDescriptionImage(null);
+            commentEditingId = null;
+            commentBaseline = '';
+            document.getElementById('comment-editor').replaceChildren();
+            document.getElementById('comment-cancel').classList.add('hidden');
+        }
+
+        function canLeaveComment() {
+            if (!commentTaskId) return true;
+            if (commentBusy || commentUploads) {
+                showToast(t('comments.wait', 'Bitte warten, bis der Kommentar oder das Bild gespeichert ist.'), 'warning');
+                return false;
+            }
+            const editor = document.getElementById('comment-editor');
+            const changed = commentEditingId
+                ? editor.innerHTML !== commentBaseline
+                : !!(editor.textContent.trim() || editor.querySelector('img[src]'));
+            return !changed || window.confirm(t('comments.discardConfirm', 'Nicht gespeicherten Kommentar verwerfen?'));
+        }
+
+        function resetComments(taskId) {
+            commentTaskId = taskId;
+            commentRevision++;
+            commentLoadRevision++;
+            commentUploads = 0;
+            commentBusy = false;
+            resetCommentEditor();
+            document.getElementById('comment-submit').disabled = false;
+            document.getElementById('comment-editor').contentEditable = 'true';
+            document.getElementById('comment-upload-status').classList.add('hidden');
+            document.getElementById('comment-list').replaceChildren();
+            document.getElementById('comment-save-task-first').classList.toggle('hidden', !!taskId);
+            document.getElementById('comments-content').classList.toggle('hidden', !taskId);
+            if (taskId) loadComments();
+        }
+
+        async function loadComments() {
+            const taskId = commentTaskId;
+            const revision = commentRevision;
+            if (!taskId) return;
+            const loadRevision = ++commentLoadRevision;
+            try {
+                const comments = await window.TaskCommentAPI.list(taskId);
+                if (revision !== commentRevision || taskId !== commentTaskId || loadRevision !== commentLoadRevision) return;
+                if (!Array.isArray(comments)) throw new Error('Invalid comments response');
+                const list = document.getElementById('comment-list');
+                list.replaceChildren();
+                if (!comments.length) {
+                    const empty = document.createElement('p');
+                    empty.className = 'text-sm text-slate-500';
+                    empty.textContent = t('comments.empty', 'Noch keine Kommentare.');
+                    list.append(empty);
+                }
+                for (const comment of comments) {
+                    const item = document.createElement('article');
+                    item.className = 'rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2';
+                    const heading = document.createElement('div');
+                    heading.className = 'text-xs text-slate-500 dark:text-slate-400';
+                    const author = document.createElement('strong');
+                    author.className = 'text-slate-800 dark:text-slate-200';
+                    author.textContent = comment.author;
+                    const time = document.createElement('time');
+                    time.dateTime = comment.createdAt;
+                    time.textContent = ` · ${new Date(comment.createdAt).toLocaleString(document.documentElement.lang)}`;
+                    if (comment.updatedAt !== comment.createdAt)
+                        time.textContent += ` (${t('comments.edited', 'bearbeitet')})`;
+                    heading.append(author, time);
+                    const body = document.createElement('div');
+                    body.className = 'comment-body text-sm break-words';
+                    body.innerHTML = comment.body;
+                    body.querySelectorAll('a[href]').forEach(link => {
+                        link.target = '_blank';
+                        link.rel = 'noopener noreferrer';
+                    });
+                    const actions = document.createElement('div');
+                    actions.className = 'flex gap-3 text-xs';
+                    const edit = document.createElement('button');
+                    edit.type = 'button';
+                    edit.className = 'text-blue-600 hover:underline';
+                    edit.textContent = t('common.edit', 'Bearbeiten');
+                    edit.addEventListener('click', () => {
+                        if (commentBusy || commentUploads) return;
+                        const editor = document.getElementById('comment-editor');
+                        if (!canLeaveComment()) return;
+                        selectDescriptionImage(null);
+                        commentEditingId = comment.id;
+                        editor.innerHTML = comment.body;
+                        commentBaseline = editor.innerHTML;
+                        document.getElementById('comment-cancel').classList.remove('hidden');
+                        editor.focus();
+                    });
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.className = 'text-red-600 hover:underline';
+                    remove.textContent = t('common.delete', 'Löschen');
+                    remove.addEventListener('click', async () => {
+                        if (commentBusy || commentUploads || !window.confirm(t('comments.deleteConfirm', 'Kommentar wirklich löschen?'))) return;
+                        commentBusy = true;
+                        remove.disabled = true;
+                        try {
+                            await window.TaskCommentAPI.remove(taskId, comment.id);
+                            if (revision !== commentRevision) return;
+                            if (commentEditingId === comment.id) resetCommentEditor();
+                            if (await loadComments())
+                                showToast(t('comments.deleted', 'Kommentar gelöscht.'), 'error');
+                        } catch (error) {
+                            if (revision !== commentRevision || loadRevision !== commentLoadRevision) return;
+                            console.error('Could not delete comment:', error);
+                            showToast(t('comments.deleteFailed', 'Kommentar konnte nicht gelöscht werden.'), 'error');
+                        } finally {
+                            if (revision === commentRevision) commentBusy = false;
+                            remove.disabled = false;
+                        }
+                    });
+                    actions.append(edit, remove);
+                    item.append(heading, body, actions);
+                    list.append(item);
+                }
+                return true;
+            } catch (error) {
+                if (revision !== commentRevision) return;
+                console.error('Could not load comments:', error);
+                document.getElementById('comment-list').replaceChildren();
+                showToast(t('comments.loadFailed', 'Kommentare konnten nicht geladen werden.'), 'error');
+                return false;
+            }
+        }
+
+        function setupComments() {
+            const editor = document.getElementById('comment-editor');
+            const submit = document.getElementById('comment-submit');
+            document.getElementById('comment-cancel').addEventListener('click', () => {
+                if (!commentBusy && !commentUploads) resetCommentEditor();
+            });
+            document.getElementById('comment-form').addEventListener('submit', async event => {
+                event.preventDefault();
+                if (!commentTaskId || commentBusy || commentUploads) return;
+                if (!editor.textContent.trim() && !editor.querySelector('img[src]')) {
+                    editor.focus();
+                    return;
+                }
+                const taskId = commentTaskId, revision = commentRevision, id = commentEditingId;
+                commentBusy = true;
+                submit.disabled = true;
+                editor.contentEditable = 'false';
+                try {
+                    if (id) await window.TaskCommentAPI.update(taskId, id, editor.innerHTML);
+                    else await window.TaskCommentAPI.create(taskId, editor.innerHTML);
+                    if (revision !== commentRevision) return;
+                    resetCommentEditor();
+                    if (await loadComments())
+                        showToast(t('comments.saved', 'Kommentar gespeichert.'), 'success');
+                } catch (error) {
+                    if (revision !== commentRevision) return;
+                    console.error('Could not save comment:', error);
+                    showToast(t('comments.saveFailed', 'Kommentar konnte nicht gespeichert werden.'), 'error');
+                } finally {
+                    if (revision === commentRevision) {
+                        commentBusy = false;
+                        editor.contentEditable = 'true';
+                        submit.disabled = commentUploads > 0;
+                    }
+                }
+            });
+            editor.addEventListener('paste', async event => {
+                const imageItem = [...(event.clipboardData?.items || [])]
+                    .find(item => item.kind === 'file' && item.type.startsWith('image/'));
+                if (!imageItem) return;
+                event.preventDefault();
+                if (commentBusy) return;
+                const file = imageItem.getAsFile();
+                if (!file || !commentTaskId) return;
+                if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
+                    showToast(t('task.inlineImageInvalid', 'Dieses Bildformat kann nicht direkt eingefügt werden. Bitte PNG, JPEG, GIF oder WebP verwenden.'), 'warning');
+                    return;
+                }
+                if (file.size > 20 * 1024 * 1024) {
+                    showToast(t('task.attachmentTooLarge', 'Dateien dürfen höchstens 20 MB groß sein.'), 'warning');
+                    return;
+                }
+                const taskId = commentTaskId, revision = commentRevision;
+                const selection = window.getSelection();
+                const range = selection?.rangeCount && editor.contains(selection.anchorNode)
+                    ? selection.getRangeAt(0).cloneRange() : null;
+                const extension = file.type.split('/')[1].replace('jpeg', 'jpg');
+                const namedFile = new File([file], file.name || `pasted-image-${Date.now()}.${extension}`, { type: file.type });
+                commentUploads++;
+                submit.disabled = true;
+                document.getElementById('comment-upload-status').classList.remove('hidden');
+                try {
+                    const attachment = await window.TaskAPI.uploadTaskAttachment(taskId, namedFile, true);
+                    if (revision !== commentRevision || taskId !== commentTaskId) return;
+                    const image = document.createElement('img');
+                    image.src = window.TaskAPI.taskAttachmentContentUrl(taskId, attachment.id);
+                    image.alt = namedFile.name;
+                    if (range && editor.contains(range.startContainer)) {
+                        range.deleteContents();
+                        range.insertNode(image);
+                    } else editor.append(image);
+                    await loadTaskAttachments(taskId);
+                } catch (error) {
+                    if (revision !== commentRevision) return;
+                    console.error('Could not upload comment image:', error);
+                    showToast(t('task.attachmentUploadFailed', 'Anhang konnte nicht hochgeladen werden: {error}', {
+                        error: error.message || t('common.unknownError', 'Unbekannter Fehler')
+                    }), 'error');
+                } finally {
+                    if (revision === commentRevision) {
+                        commentUploads--;
+                        submit.disabled = commentUploads > 0 || commentBusy;
+                        document.getElementById('comment-upload-status').classList.toggle('hidden', commentUploads === 0);
+                    }
+                }
+            });
         }
 
         // --- TAB SWITCHING ---
@@ -7180,6 +7450,7 @@
         async function initDOMAndAuth() {
             // Setup task panel tabs
             setupTaskPanelTabs();
+            setupComments();
             document.getElementById('task-form').addEventListener('invalid', event => {
                 if (event.target.closest('#task-hierarchy-section'))
                     document.getElementById('task-hierarchy-section').open = true;
@@ -7230,35 +7501,38 @@
                 timeDurationInput.addEventListener('blur', updateDurationDisplay);
             }
 
-            const descriptionEditorContainer = document.getElementById('description-editor-container');
             const descriptionEditor = document.getElementById('modal-description');
-            const imageResizer = document.getElementById('description-image-resizer');
+            const commentEditor = document.getElementById('comment-editor');
             const attachmentInput = document.getElementById('task-attachment-input');
-            if (descriptionEditor) {
-                descriptionImageObserver = new ResizeObserver(() => {
-                    if (selectedDescriptionImage) positionDescriptionImageResizer();
-                });
-                descriptionImageObserver.observe(descriptionEditor);
-                descriptionEditor.addEventListener('click', event => {
+            window.addEventListener('languagechange', () => {
+                if (commentTaskId) loadComments();
+            });
+            descriptionImageObserver = new ResizeObserver(() => {
+                if (selectedDescriptionImage) positionDescriptionImageResizer();
+            });
+            [descriptionEditor, commentEditor].forEach(editor => {
+                descriptionImageObserver.observe(editor);
+                editor.addEventListener('click', event => {
                     if (event.target instanceof HTMLImageElement) {
                         event.preventDefault();
-                        selectDescriptionImage(event.target);
+                        selectDescriptionImage(event.target, editor);
                     } else {
                         selectDescriptionImage(null);
                     }
                 });
-                descriptionEditor.addEventListener('input', () => {
-                    if (selectedDescriptionImage && !descriptionEditor.contains(selectedDescriptionImage))
+                editor.addEventListener('input', () => {
+                    if (selectedImageEditor !== editor) return;
+                    if (selectedDescriptionImage && !editor.contains(selectedDescriptionImage))
                         selectDescriptionImage(null);
                     else if (selectedDescriptionImage)
                         positionDescriptionImageResizer();
                 });
-            }
+            });
             document.addEventListener('pointerdown', event => {
-                if (!descriptionEditorContainer.contains(event.target))
+                if (selectedImageEditor && !selectedImageEditor.parentElement.contains(event.target))
                     selectDescriptionImage(null);
             });
-            imageResizer.querySelectorAll('button').forEach(handle => {
+            document.querySelectorAll('.rich-image-resizer button').forEach(handle => {
                 let drag = null;
                 handle.addEventListener('pointerdown', event => {
                     if (event.button !== 0 || !selectedDescriptionImage) return;
@@ -7278,11 +7552,11 @@
                         + (event.key === 'ArrowRight' ? 10 : -10));
                 });
             });
-            if (descriptionEditor) {
-                descriptionEditor.addEventListener('click', event => {
+            [descriptionEditor, commentEditor].forEach(editor => {
+                editor.addEventListener('click', event => {
                     if (event.defaultPrevented) return;
                     const link = event.target.closest('a[href]');
-                    if (!link || !descriptionEditor.contains(link)) return;
+                    if (!link || !editor.contains(link)) return;
                     event.preventDefault();
                     if (!window.getSelection().isCollapsed) return;
 
@@ -7299,7 +7573,7 @@
                 }
                 window.open(url.href, '_blank', 'noopener,noreferrer');
                 });
-            }
+            });
             document.getElementById('task-attachment-add').addEventListener('click', () => attachmentInput.click());
             attachmentInput.addEventListener('change', () => {
                 for (const file of attachmentInput.files || []) {

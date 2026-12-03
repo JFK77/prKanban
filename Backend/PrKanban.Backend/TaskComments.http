@@ -1,0 +1,34 @@
+@baseUrl = http://localhost:5000
+@cookie = .AspNetCore.Identity.Application=REPLACE_ME
+@taskId = REPLACE_WITH_TASK_ID
+@commentId = REPLACE_WITH_COMMENT_ID
+
+### List comments
+GET {{baseUrl}}/api/v1/tasks/{{taskId}}/comments
+Cookie: {{cookie}}
+
+### Get a comment
+GET {{baseUrl}}/api/v1/tasks/{{taskId}}/comments/{{commentId}}
+Cookie: {{cookie}}
+
+### Create a comment
+POST {{baseUrl}}/api/v1/tasks/{{taskId}}/comments
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"body":"<p><strong>Update:</strong> The work is ready for review.</p>"}
+
+### Edit a comment
+PUT {{baseUrl}}/api/v1/tasks/{{taskId}}/comments/{{commentId}}
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"body":"<p>The review is complete.</p>"}
+
+### Delete a comment
+DELETE {{baseUrl}}/api/v1/tasks/{{taskId}}/comments/{{commentId}}
+Cookie: {{cookie}}
+
+### A missing comment returns 404
+GET {{baseUrl}}/api/v1/tasks/{{taskId}}/comments/does-not-exist
+Cookie: {{cookie}}

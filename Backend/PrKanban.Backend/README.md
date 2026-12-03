@@ -98,6 +98,23 @@ task. "Assigned to" identifies the person responsible for a task; it does not
 control permissions. Other roles, including a future Customer role, do not have
 task API access unless explicitly authorized.
 
+### Task comments
+
+At the bottom of a saved task's **Details**, the Comments section shows shared comments, their authors and
+timestamps. Admins and Users can add, edit and delete comments on any task.
+The editor supports the same formatting, links, pasted inline images and image
+resizing as the task description. Pasted images are uploaded immediately as
+task attachments, scanned using the same rules as description images, and
+remain attachments if a comment is cancelled or deleted. Removing an
+attachment also removes access to any comment image referencing it.
+Comment HTML is sanitized server-side and comments are deleted with their task.
+
+- `GET /api/v1/tasks/:id/comments` - List comments
+- `GET /api/v1/tasks/:id/comments/:commentId` - Get a comment
+- `POST /api/v1/tasks/:id/comments` - Add a comment
+- `PUT /api/v1/tasks/:id/comments/:commentId` - Edit a comment
+- `DELETE /api/v1/tasks/:id/comments/:commentId` - Delete a comment
+
 ### Task attachments
 
 - `GET /api/v1/tasks/:id/attachments` - List attachment metadata
