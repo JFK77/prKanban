@@ -26,7 +26,7 @@
     <!-- API Client (must load before other scripts) -->
     <script src="api-client.js?v=comments-1"></script>
     <script src="i18n.js?v=3" defer></script>
-    <link rel="stylesheet" href="hierarchy.css?v=task-actions-1">
+    <link rel="stylesheet" href="hierarchy.css?v=table-inline-1">
     <script src="hierarchy.js?v=deep-links-1" defer></script>
     <script src="view-tabs.js?v=deep-links-1" defer></script>
     <script>
@@ -304,7 +304,8 @@
             width: max(100%, 80px);
         }
 
-        body:has(> #kanban-panel:not(.hidden)) {
+        body:has(> #kanban-panel:not(.hidden)),
+        body:has(> #table-panel:not(.hidden)) {
             height: 100vh;
             height: 100dvh;
             min-height: 0;
@@ -752,6 +753,14 @@
                     <!-- Filled dynamically -->
                 </div>
             </div>
+            <div class="relative" id="filter-creator-container">
+                <button id="filter-creator-trigger" type="button" class="min-w-[112px] h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 text-xs text-left focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 flex items-center justify-between gap-2">
+                    <span id="filter-creator-description" class="sr-only"></span>
+                    <span id="filter-creator-label" class="max-w-[140px] truncate"></span>
+                    <i class="fa-solid fa-chevron-down text-[10px] text-slate-500" aria-hidden="true"></i>
+                </button>
+                <div id="filter-creator-dropdown" class="tag-filter-dropdown hidden"></div>
+            </div>
             <div class="relative" id="filter-type-container">
                 <button id="filter-type-trigger" type="button" class="min-w-[108px] h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 text-xs text-left focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 flex items-center justify-between gap-2">
                     <span class="sr-only" data-i18n="board.filterType">Task Typ filtern:</span>
@@ -1054,6 +1063,10 @@
                         </div>
                     </div>
                 </form>
+                <dl id="task-creation-info" class="hidden mt-6 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+                    <div><dt id="task-created-by-label" class="text-xs text-slate-500 dark:text-slate-400"></dt><dd id="task-created-by" class="break-words"></dd></div>
+                    <div><dt id="task-created-at-label" class="text-xs text-slate-500 dark:text-slate-400"></dt><dd id="task-created-at"></dd></div>
+                </dl>
                 <section id="task-comments-section" class="mt-6 border-t border-slate-200 pt-4 dark:border-slate-700">
                     <h4 data-i18n="comments.title" class="mb-4 text-sm font-semibold">Kommentare</h4>
                     <p id="comment-save-task-first" data-i18n="comments.saveTaskFirst" class="hidden text-sm text-slate-500">Task zuerst speichern, um Kommentare hinzuzufügen.</p>
@@ -1757,7 +1770,7 @@
         import { createToast } from './toast.js?v=1';
         import { calculateKanbanKpis, renderTaskDistribution, renderFlowChart } from './kanban-kpis.js?v=6';
         import { aggregateBudgetKpis, renderBudgetKpis as renderBudgetKpisView, openBillingReportModal } from './budget-kpis.js?v=5';
-        import { groupTasksForTable, filterTasksForTable, compareTasksForTable, tableExportRows, executeTableBulk, projectStatusTargets, partitionTasksByProject, hierarchyBulkTargets } from './task-table.js?v=9';
+        import { groupTasksForTable, filterTasksForTable, compareTasksForTable, tableExportRows, executeTableBulk, projectStatusTargets, partitionTasksByProject, hierarchyBulkTargets } from './task-table.js?v=10';
         import { readDeepLink, deepLinkUrl } from './deep-links.js?v=1';
         const t = window.i18n.text;
         window.currentUser = null;
@@ -2174,6 +2187,13 @@
             return base;
         }
 
+        function formatTaskCreationDate(value) {
+            if (!value) return '—';
+            const utc = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`;
+            const date = new Date(utc);
+            return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString(document.documentElement.lang);
+        }
+
         // Konvertiert API-Task-Format zum Frontend-Format
         function normalizeTaskFromAPI(apiTask) {
             const column = normalizeColumnName(apiTask.columnName || "ToDo");
@@ -2204,6 +2224,7 @@
                 d365Link: apiTask.d365Link || "",
                 timeLink: apiTask.timeLink || "",
                 userId: apiTask.userId,
+                createdBy: apiTask.createdBy,
                 createdAt: apiTask.createdAt,
                 statusHistory: Array.isArray(apiTask.statusHistory) ? apiTask.statusHistory : null,
                 updatedAt: apiTask.updatedAt
@@ -2349,6 +2370,7 @@
         let selectedModalTags = [];
         let selectedTaskChecklists = [];
         let selectedFilterOwners = loadFromStorage('kanban_selectedFilterOwners', []);
+        let selectedFilterCreators = loadFromStorage('kanban_selectedFilterCreators', []);
         let selectedFilterTypes = loadFromStorage('kanban_selectedFilterTypes', []);
         let selectedFilterTags = loadFromStorage('kanban_selectedFilterTags', []);
         let draggedTaskId = null;
@@ -2369,9 +2391,36 @@
         const collapsedTableGroups = new Set();
         const selectedTableTasks = new Set();
         let tableBulkBusy = false;
+        let tableInlineBusy = false;
+        let tableInlineDraft = null;
         let tableSelectionUser = null;
         let tableSelectionContext = null;
         const tableFilters = {};
+
+        document.addEventListener('click', event => {
+            const draft = tableInlineDraft;
+            if (!draft || draft.cell.contains(event.target)) return;
+            if (tableInlineBusy) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                showToast(t('tableBulk.working', 'Bearbeitung läuft …'), 'warning');
+                return;
+            }
+            if (draft.editor.value !== draft.initial && !confirm(t('table.inlineDiscard', document.documentElement.lang === 'en'
+                ? 'Discard the unsaved table edit?' : 'Ungespeicherte Tabellenänderung verwerfen?'))) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                draft.editor.focus();
+                return;
+            }
+            draft.restore();
+        }, true);
+        window.addEventListener('beforeunload', event => {
+            if (tableInlineDraft && tableInlineDraft.editor.value !== tableInlineDraft.initial) {
+                event.preventDefault();
+                event.returnValue = '';
+            }
+        });
         let tableSort = null;
         const boardColumns = ["ToDo", "Analysis", "InProgress", "Done"];
 
@@ -2992,6 +3041,8 @@
         // --- UI ELEMENT SELECTORS ---
         const filterOwnerTrigger = document.getElementById('filter-owner-trigger');
         const filterOwnerDropdown = document.getElementById('filter-owner-dropdown');
+        const filterCreatorTrigger = document.getElementById('filter-creator-trigger');
+        const filterCreatorDropdown = document.getElementById('filter-creator-dropdown');
         const filterTypeTrigger = document.getElementById('filter-type-trigger');
         const filterTypeDropdown = document.getElementById('filter-type-dropdown');
         const filterTagsTrigger = document.getElementById('filter-tags-trigger');
@@ -3081,6 +3132,7 @@
 
         function closeAllFilterDropdowns() {
             filterOwnerDropdown.classList.add('hidden');
+            filterCreatorDropdown.classList.add('hidden');
             filterTypeDropdown.classList.add('hidden');
             filterTagsDropdown.classList.add('hidden');
         }
@@ -3204,6 +3256,50 @@
                 singularSuffix: t('board.assignee', 'Zugewiesene Person'),
                 pluralSuffix: t('board.assignees', 'Zugewiesene Personen')
             });
+        }
+
+        function renderCreatorFilterDropdown() {
+            const english = document.documentElement.lang === 'en';
+            const unknown = t('task.unknownCreator', english ? 'Unknown' : 'Unbekannt');
+            const creators = new Map(tasks.filter(task => task.userId).map(task => [task.userId, task.createdBy || unknown]));
+            const allLabel = t('board.allCreators', english ? 'All creators' : 'Alle Ersteller');
+            document.getElementById('filter-creator-description').textContent =
+                t('board.filterCreator', english ? 'Filter created by:' : 'Ersteller filtern:');
+            const label = document.getElementById('filter-creator-label');
+            label.textContent = selectedFilterCreators.length === 0 ? allLabel
+                : selectedFilterCreators.length === 1 ? creators.get(selectedFilterCreators[0]) || unknown
+                : `${selectedFilterCreators.length} ${english ? 'creators' : 'Ersteller'}`;
+            filterCreatorDropdown.replaceChildren();
+            const reset = document.createElement('button');
+            reset.type = 'button';
+            reset.className = 'w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-800 border-b border-slate-200 dark:border-slate-700';
+            reset.textContent = t('board.showAllCreators', english ? 'Show all creators' : 'Alle Ersteller anzeigen');
+            reset.addEventListener('click', () => {
+                selectedFilterCreators = [];
+                saveToStorage('kanban_selectedFilterCreators', selectedFilterCreators);
+                renderCreatorFilterDropdown();
+                renderBoard();
+            });
+            filterCreatorDropdown.append(reset);
+            for (const [id, name] of [...creators].sort((a, b) => a[1].localeCompare(b[1]))) {
+                const option = document.createElement('label');
+                option.className = 'w-full px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer';
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = selectedFilterCreators.includes(id);
+                checkbox.addEventListener('change', () => {
+                    selectedFilterCreators = checkbox.checked
+                        ? [...selectedFilterCreators, id] : selectedFilterCreators.filter(item => item !== id);
+                    saveToStorage('kanban_selectedFilterCreators', selectedFilterCreators);
+                    renderCreatorFilterDropdown();
+                    renderBoard();
+                });
+                const text = document.createElement('span');
+                text.textContent = name;
+                option.append(checkbox, text);
+                filterCreatorDropdown.append(option);
+            }
+            fitFilterDropdown(filterCreatorDropdown);
         }
 
         function renderTypeFilterDropdown() {
@@ -3592,7 +3688,14 @@
                 { key: 'taskType', label: t('board.taskType', 'Task Typ'), options: Object.keys(workflowPaths).map(value => ({ label: value, value })) },
                 { key: 'project', label: t('hierarchy.project', 'Projekt'), options: [] },
                 { key: 'deliverable', label: t('hierarchy.deliverable', 'Lieferobjekt'), options: [] },
-                { key: 'tags', label: t('tableBulk.tags', 'Tags'), options: Object.keys(tagsConfig).map(value => ({ label: value, value })) }
+                { key: 'tags', label: t('tableBulk.tags', 'Tags'), options: Object.keys(tagsConfig).map(value => ({ label: value, value })) },
+                { key: 'estimatedHours', label: t('task.estimatedHours', document.documentElement.lang === 'en' ? 'Estimate' : 'Geschätzter Aufwand (Stunden)'), options: [] },
+                { key: 'budgetHours', label: t('task.budgetHours', document.documentElement.lang === 'en' ? 'Contracted time budget' : 'Zeitbudget laut Auftrag'), options: [] },
+                { key: 'billingType', label: t('task.billingType', document.documentElement.lang === 'en' ? 'Billing type' : 'Abrechnungstyp'), options: [
+                    { label: t('task.billingTypeUnspecified', document.documentElement.lang === 'en' ? 'Not specified' : 'Nicht festgelegt'), value: '' },
+                    { label: t('task.billingTypeFixedPrice', document.documentElement.lang === 'en' ? 'Fixed price' : 'Fixpreis'), value: 'fixedPrice' },
+                    { label: 'T&M', value: 'timeAndMaterials' }
+                ] }
             ];
             for (const field of fields) {
                 const wrapper = document.createElement('div');
@@ -3630,11 +3733,14 @@
                     menu.append(context);
                 }
                 const search = document.createElement('input');
-                search.type = field.key === 'title' ? 'text' : 'search';
-                search.placeholder = field.key === 'title'
+                const isHours = field.key === 'estimatedHours' || field.key === 'budgetHours';
+                search.type = field.key === 'title' || isHours ? 'text' : 'search';
+                search.placeholder = isHours
+                    ? t('task.hoursPlaceholder', document.documentElement.lang === 'en' ? 'e.g. 4h, 0.5d or 1d 2h' : 'z. B. 4h, 0,5d oder 1d 2h')
+                    : field.key === 'title'
                     ? t('tableBulk.newTitle', document.documentElement.lang === 'en' ? 'New title' : 'Neuer Titel')
                     : t('table.filterPlaceholder', 'Suchen …');
-                search.setAttribute('aria-label', field.key === 'title' ? search.placeholder
+                search.setAttribute('aria-label', isHours ? field.label : field.key === 'title' ? search.placeholder
                     : t('tableBulk.searchField', '{field} suchen', { field: field.label }));
                 const options = document.createElement('div');
                 options.className = 'task-table-bulk-options';
@@ -3670,15 +3776,36 @@
                         error.textContent = message;
                         options.append(error);
                     }
-                    if (field.key === 'title') {
+                    if (field.key === 'title' || isHours) {
                         const row = document.createElement('div');
                         row.className = 'task-table-bulk-option';
                         const action = document.createElement('button');
                         action.type = 'button';
-                        action.textContent = t('tableBulk.applyTitle', document.documentElement.lang === 'en' ? 'Apply title' : 'Titel übernehmen');
+                        action.textContent = isHours
+                            ? t('tableBulk.applyHours', document.documentElement.lang === 'en' ? 'Apply duration' : 'Dauer übernehmen')
+                            : t('tableBulk.applyTitle', document.documentElement.lang === 'en' ? 'Apply title' : 'Titel übernehmen');
                         action.disabled = !search.value.trim();
-                        action.addEventListener('click', () => applyTableBulk('title', search.value.trim()));
+                        action.addEventListener('click', () => {
+                            if (!isHours) {
+                                return applyTableBulk('title', search.value.trim());
+                            }
+                            const hours = parseTableHoursInput(search.value);
+                            if (hours === null) {
+                                showToast(t('table.inlineInvalidHours', document.documentElement.lang === 'en'
+                                    ? 'Enter a valid duration, for example 1d 2h.' : 'Bitte eine gültige Dauer eingeben, z. B. 1d 2h.'), 'warning');
+                                search.focus();
+                                return;
+                            }
+                            return applyTableBulk(field.key, hours);
+                        });
                         row.append(action);
+                        if (isHours) {
+                            const clear = document.createElement('button');
+                            clear.type = 'button';
+                            clear.textContent = t('tableBulk.clearHours', document.documentElement.lang === 'en' ? 'Clear duration' : 'Dauer löschen');
+                            clear.addEventListener('click', () => applyTableBulk(field.key, 0));
+                            row.append(clear);
+                        }
                         options.append(row);
                         return;
                     }
@@ -3735,7 +3862,7 @@
                                     showOptions();
                                     search.focus();
                                 } else {
-                                    applyTableBulk(field.key, option.value);
+                                    return applyTableBulk(field.key, option.value);
                                 }
                             });
                             row.append(action);
@@ -3753,9 +3880,9 @@
                 }
                 search.addEventListener('input', showOptions);
                 search.addEventListener('keydown', event => {
-                    if (field.key === 'title' && event.key === 'Enter' && search.value.trim()) {
+                    if ((field.key === 'title' || isHours) && event.key === 'Enter' && !event.isComposing && search.value.trim()) {
                         event.preventDefault();
-                        applyTableBulk('title', search.value.trim());
+                        options.querySelector('button')?.click();
                     }
                 });
                 trigger.addEventListener('click', async () => {
@@ -3869,7 +3996,7 @@
         }
 
         async function applyTableBulk(field, value, operation) {
-            if (tableBulkBusy || selectedTableTasks.size < 2 || taskDataStatus !== 'ready') return;
+            if (tableBulkBusy || tableInlineBusy || selectedTableTasks.size < 2 || taskDataStatus !== 'ready') return;
             if (!ensureAuthenticatedOrToast(t('auth.operationSaveTasks', 'Tasks zu speichern'))) return;
             if (!document.getElementById('task-details-panel').classList.contains('hidden')) {
                 showToast(t('tableBulk.closeEditor', 'Bitte zuerst den Task-Editor schließen, um ungespeicherte Änderungen zu schützen.'), 'warning');
@@ -3944,7 +4071,8 @@
                     current.tags = tags;
                     return true;
                 }
-                if (current[field] === value) return false;
+                if ((field === 'estimatedHours' || field === 'budgetHours' ? (current[field] || 0)
+                    : field === 'billingType' ? (current[field] || '') : current[field]) === value) return false;
                 await window.TaskAPI.updateTask(item.id, { [field]: value });
                 current[field] = value;
                 return true;
@@ -4035,6 +4163,12 @@
         function renderTaskTable(filteredTasks) {
             const root = document.getElementById('task-table-content');
             const exportButton = document.getElementById('task-table-export');
+            if (tableInlineDraft) {
+                if (tableInlineDraft.editor.value !== tableInlineDraft.initial)
+                    showToast(t('table.inlineDiscarded', document.documentElement.lang === 'en'
+                        ? 'The unsaved table edit was discarded.' : 'Die ungespeicherte Tabellenänderung wurde verworfen.'), 'warning');
+                tableInlineDraft = null;
+            }
             exportButton.disabled = true;
             tableExportRowCount = 0;
             exportButton.textContent = t('table.exportExcel', document.documentElement.lang === 'en'
@@ -4072,7 +4206,12 @@
                 { key: 'taskType', label: t('board.taskType', 'Task Typ') },
                 { key: 'project', label: t('hierarchy.project', 'Projekt') },
                 { key: 'deliverable', label: t('hierarchy.deliverable', 'Lieferobjekt') },
-                { key: 'tags', label: t('tableBulk.tags', 'Tags') }
+                { key: 'tags', label: t('tableBulk.tags', 'Tags') },
+                { key: 'estimatedHours', label: t('task.estimatedHours', document.documentElement.lang === 'en' ? 'Estimate' : 'Geschätzter Aufwand (Stunden)') },
+                { key: 'budgetHours', label: t('task.budgetHours', document.documentElement.lang === 'en' ? 'Contracted time budget' : 'Zeitbudget laut Auftrag') },
+                { key: 'billingType', label: t('task.billingType', document.documentElement.lang === 'en' ? 'Billing type' : 'Abrechnungstyp') },
+                { key: 'createdBy', label: t('task.createdBy', document.documentElement.lang === 'en' ? 'Created by' : 'Erstellt von') },
+                { key: 'createdAt', label: t('task.createdAt', document.documentElement.lang === 'en' ? 'Create Date' : 'Erstellungsdatum') }
             ];
             function getValues(task) {
                 const subColumn = task.subColumn === 'Doing' ? t('board.doing', 'Doing')
@@ -4088,8 +4227,250 @@
                     taskType: task.taskType || '—',
                     project: task.projectName || '—',
                     deliverable: task.deliverableName || '—',
-                    tags: Array.isArray(task.tags) && task.tags.length ? task.tags.join(', ') : '—'
+                    tags: Array.isArray(task.tags) && task.tags.length ? task.tags.join(', ') : '—',
+                    estimatedHours: formatHoursValue(task.estimatedHours) || '—',
+                    budgetHours: formatHoursValue(task.budgetHours) || '—',
+                    createdBy: task.createdBy || '—',
+                    createdAt: formatTaskCreationDate(task.createdAt),
+                    billingType: task.billingType === 'fixedPrice'
+                        ? t('task.billingTypeFixedPrice', document.documentElement.lang === 'en' ? 'Fixed price' : 'Fixpreis')
+                        : task.billingType === 'timeAndMaterials' ? 'T&M'
+                        : t('task.billingTypeUnspecified', document.documentElement.lang === 'en' ? 'Not specified' : 'Nicht festgelegt')
                 };
+            }
+
+            let editingCell = null;
+            function editableCell(cell, task, field, value, label) {
+                const edit = document.createElement('button');
+                edit.type = 'button';
+                edit.className = 'task-table-edit';
+                if (field === 'tags' && task.tags.length) {
+                    const tags = document.createElement('span');
+                    tags.className = 'task-table-tags';
+                    for (const tag of task.tags) {
+                        const badge = document.createElement('span');
+                        const color = tagsConfig[tag] || '#475569';
+                        badge.className = 'task-table-tag';
+                        badge.textContent = tag;
+                        badge.style.color = color;
+                        badge.style.backgroundColor = `${color}20`;
+                        badge.style.borderColor = `${color}40`;
+                        tags.append(badge);
+                    }
+                    edit.append(tags);
+                } else {
+                    edit.textContent = value;
+                }
+                edit.disabled = tableBulkBusy || taskDataStatus !== 'ready';
+                edit.setAttribute('aria-label', t('table.editCell', document.documentElement.lang === 'en'
+                    ? 'Edit {field} for {task}' : '{field} für {task} bearbeiten',
+                { field: label, task: task.taskNumber || task.title }));
+                edit.addEventListener('click', () => startEdit(cell, task, field, label));
+                cell.append(edit);
+            }
+
+            async function startEdit(cell, task, field, label) {
+                if (editingCell || tableBulkBusy || tableInlineBusy || taskDataStatus !== 'ready') return;
+                if (!ensureAuthenticatedOrToast(t('auth.operationSaveTasks', 'Tasks zu speichern'))) return;
+                if (!document.getElementById('task-details-panel').classList.contains('hidden')) {
+                    showToast(t('tableBulk.closeEditor', 'Bitte zuerst den Task-Editor schließen, um ungespeicherte Änderungen zu schützen.'), 'warning');
+                    return;
+                }
+                editingCell = cell;
+                const original = [...cell.childNodes];
+                const restore = () => {
+                    editingCell = null;
+                    if (tableInlineDraft?.cell === cell) tableInlineDraft = null;
+                    cell.replaceChildren(...original);
+                };
+                const editor = document.createElement(field === 'status' || field === 'project' ||
+                    field === 'deliverable' || field === 'taskType' || field === 'billingType' ? 'select' : 'input');
+                editor.className = 'task-table-editor';
+                editor.setAttribute('aria-label', label);
+                const save = document.createElement('button');
+                save.type = 'button';
+                save.className = 'task-table-edit-save';
+                save.textContent = '✓';
+                save.setAttribute('aria-label', t('common.save', document.documentElement.lang === 'en' ? 'Save' : 'Speichern'));
+                const cancel = document.createElement('button');
+                cancel.type = 'button';
+                cancel.className = 'task-table-edit-cancel';
+                cancel.textContent = '×';
+                cancel.setAttribute('aria-label', t('common.cancel', document.documentElement.lang === 'en' ? 'Cancel' : 'Abbrechen'));
+                const container = document.createElement('div');
+                container.className = 'task-table-edit-container';
+                container.append(editor, save, cancel);
+                cell.replaceChildren(container);
+                cancel.addEventListener('click', () => { restore(); editFocus(); });
+                function editFocus() {
+                    original.find(node => node.classList?.contains('task-table-edit') ||
+                        node.classList?.contains('task-table-title'))?.focus();
+                }
+                editor.addEventListener('keydown', event => {
+                    if (event.key === 'Escape') { event.preventDefault(); restore(); editFocus(); }
+                    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); save.click(); }
+                });
+                let choices = [];
+                function addOption(optionValue, text) {
+                    const option = document.createElement('option');
+                    option.value = optionValue;
+                    option.textContent = text;
+                    editor.append(option);
+                }
+                try {
+                    if (field === 'status') {
+                        if (isProject) {
+                            editor.disabled = save.disabled = true;
+                            const board = await window.ProjectBoardAPI.getBoard(task.projectId);
+                            if (!cell.isConnected || editingCell !== cell) return;
+                            if (board.projectId !== task.projectId || !Array.isArray(board.columns))
+                                throw new Error(t('tableBulk.invalidBoard', 'Ungültige Projektboard-Antwort.'));
+                            choices = projectStatusTargets([board]);
+                        } else {
+                            choices = [
+                                { column: 'Backlog', columnLabel: getColLabel('Backlog'), subColumn: 'Backlog' },
+                                ...boardColumns.flatMap(column => ['Doing', 'Done'].map(subColumn => ({
+                                    column, columnLabel: getColLabel(column), subColumn
+                                })))
+                            ];
+                        }
+                        choices.forEach((choice, index) => addOption(String(index),
+                            choice.subColumn && choice.subColumn !== 'Backlog' ? `${choice.columnLabel} / ${choice.subColumn}` : choice.columnLabel));
+                        const index = choices.findIndex(choice => isProject
+                            ? choice.projectColumnId === task.projectBoardColumnId && (!choice.subColumn || choice.subColumn === task.subColumn)
+                            : choice.column === task.column && choice.subColumn === task.subColumn);
+                        if (index < 0) addOption('', getValues(task).status);
+                        editor.value = index < 0 ? '' : String(index);
+                    } else if (field === 'project' || field === 'deliverable') {
+                        editor.disabled = save.disabled = true;
+                        const hierarchy = await window.TaskAPI.getHierarchy();
+                        if (!cell.isConnected || editingCell !== cell) return;
+                        choices = hierarchyBulkTargets(hierarchy).flatMap(project => project.deliverables.map(deliverable => ({
+                            projectId: project.id, deliverableId: deliverable.id,
+                            label: `${project.name}${project.shortKey ? ` (${project.shortKey})` : ''}${project.customerName ? ` — ${project.customerName}` : ''} / ${deliverable.name}`
+                        })));
+                        choices.forEach((choice, index) => addOption(String(index), choice.label));
+                        const index = choices.findIndex(choice => choice.deliverableId === task.deliverableId);
+                        if (index < 0) addOption('', getValues(task)[field]);
+                        editor.value = index < 0 ? '' : String(index);
+                    } else if (field === 'taskType') {
+                        for (const type of Object.keys(workflowPaths)) addOption(type, type);
+                        if (!workflowPaths[task.taskType]) addOption(task.taskType, task.taskType);
+                        editor.value = task.taskType;
+                    } else if (field === 'billingType') {
+                        addOption('', t('task.billingTypeUnspecified', document.documentElement.lang === 'en' ? 'Not specified' : 'Nicht festgelegt'));
+                        addOption('fixedPrice', t('task.billingTypeFixedPrice', document.documentElement.lang === 'en' ? 'Fixed price' : 'Fixpreis'));
+                        addOption('timeAndMaterials', 'T&M');
+                        editor.value = task.billingType || '';
+                    } else {
+                        editor.type = 'text';
+                        editor.value = field === 'tags' ? task.tags.join(', ')
+                            : field === 'estimatedHours' || field === 'budgetHours' ? formatHoursValue(task[field])
+                            : task[field] || '';
+                    }
+                    editor.disabled = save.disabled = false;
+                    tableInlineDraft = { cell, editor, initial: editor.value, restore };
+                    editor.focus();
+                } catch (error) {
+                    if (!cell.isConnected || editingCell !== cell) return;
+                    console.error('Could not load table editor options:', error);
+                    showToast(t('table.inlineLoadFailed', document.documentElement.lang === 'en'
+                        ? 'Could not load editing options: {error}' : 'Bearbeitungsoptionen konnten nicht geladen werden: {error}',
+                    { error: error.message }), 'error');
+                    restore();
+                    editFocus();
+                    return;
+                }
+                save.addEventListener('click', async () => {
+                    if (save.disabled) return;
+                    const english = document.documentElement.lang === 'en';
+                    let value = editor.value.trim();
+                    if (field === 'title' || field === 'owner') {
+                        if (!value) {
+                            showToast(t('table.inlineRequired', english ? 'A value is required.' : 'Ein Wert ist erforderlich.'), 'warning');
+                            editor.focus();
+                            return;
+                        }
+                    } else if (field === 'estimatedHours' || field === 'budgetHours') {
+                        value = parseTableHoursInput(value);
+                        if (value === null) {
+                            showToast(t('table.inlineInvalidHours', english ? 'Enter a valid duration, for example 1d 2h.' : 'Bitte eine gültige Dauer eingeben, z. B. 1d 2h.'), 'warning');
+                            editor.focus();
+                            return;
+                        }
+                    } else if (field === 'tags') {
+                        value = [...new Set(value.split(',').map(tag => tag.trim()).filter(Boolean))];
+                    } else if (field === 'status' || field === 'project' || field === 'deliverable') {
+                        value = editor.value === '' ? null : choices[Number(editor.value)];
+                        if (!value) { restore(); return; }
+                    }
+                    if (!document.getElementById('task-details-panel').classList.contains('hidden')) {
+                        showToast(t('tableBulk.closeEditor', 'Bitte zuerst den Task-Editor schließen, um ungespeicherte Änderungen zu schützen.'), 'warning');
+                        return;
+                    }
+                    save.disabled = cancel.disabled = editor.disabled = true;
+                    tableInlineBusy = true;
+                    const userId = tableUserId();
+                    const projectId = activeProjectBoardId;
+                    try {
+                        const current = normalizeTaskFromAPI(await window.TaskAPI.getTask(task.id));
+                        if (!cell.isConnected || window.viewTabs?.current() !== 'table' ||
+                            tableUserId() !== userId || activeProjectBoardId !== projectId ||
+                            !document.getElementById('task-details-panel').classList.contains('hidden'))
+                            throw new Error(t('tableBulk.contextChanged', 'Auswahl oder Ansicht wurde geändert; nicht bearbeitet.'));
+                        const originalValue = field === 'status' ? [task.projectId, task.projectBoardColumnId, task.column, task.subColumn]
+                            : field === 'project' || field === 'deliverable' ? task.deliverableId : task[field];
+                        const currentValue = field === 'status' ? [current.projectId, current.projectBoardColumnId, current.column, current.subColumn]
+                            : field === 'project' || field === 'deliverable' ? current.deliverableId : current[field];
+                        if (JSON.stringify(originalValue) !== JSON.stringify(currentValue))
+                            throw new Error(t('table.inlineConflict', english
+                                ? 'This field changed elsewhere. Reload and try again.'
+                                : 'Dieses Feld wurde inzwischen geändert. Bitte neu laden und erneut versuchen.'));
+                        const unchanged = field === 'status'
+                            ? (isProject
+                                ? current.projectBoardColumnId === value.projectColumnId && (!value.subColumn || current.subColumn === value.subColumn)
+                                : current.column === value.column && current.subColumn === value.subColumn)
+                            : field === 'project' || field === 'deliverable' ? current.deliverableId === value.deliverableId
+                            : field === 'estimatedHours' || field === 'budgetHours' ? (current[field] || 0) === value
+                            : field === 'billingType' ? (current.billingType || '') === value
+                            : JSON.stringify(current[field]) === JSON.stringify(value);
+                        if (unchanged) {
+                            restore();
+                            editFocus();
+                            return;
+                        }
+                        if (field === 'status') {
+                            if (isProject && current.projectId !== value.projectId)
+                                throw new Error(t('tableBulk.contextChanged', 'Auswahl oder Ansicht wurde geändert; nicht bearbeitet.'));
+                            const index = tasks.findIndex(item => item.id === task.id);
+                            if (index < 0) throw new Error(t('hierarchy.taskNotFound', 'Task konnte im Kanban nicht gefunden werden.'));
+                            tasks[index] = current;
+                            if (!validateWorkflowMove(task.id, value.column, value.subColumn, value.projectColumnId,
+                                value.subColumn, isProject ? value.projectId : '', value.projectBoard))
+                                throw new Error(t('tableBulk.invalidStatus', 'Status ist für diesen Task-Typ nicht zulässig.'));
+                            if (isProject)
+                                await window.ProjectBoardAPI.moveTask(value.projectId, task.id, value.projectColumnId, null, value.subColumn);
+                            else
+                                await window.TaskAPI.moveTask(task.id, value.column, value.subColumn, null);
+                        } else {
+                            if (field === 'taskType' && current.column !== 'Backlog' && !workflowPaths[value]?.path?.includes(current.column))
+                                throw new Error(t('tableBulk.invalidType', 'Der Task-Typ ist für den aktuellen Status nicht zulässig.'));
+                            const update = field === 'project' || field === 'deliverable'
+                                ? { deliverableId: value.deliverableId } : { [field]: value };
+                            await window.TaskAPI.updateTask(task.id, update);
+                        }
+                        editingCell = null;
+                        tableInlineDraft = null;
+                        await loadTasksFromCloud();
+                    } catch (error) {
+                        console.error('Inline task update failed:', error);
+                        showToast(t('table.inlineSaveFailed', english
+                            ? 'Could not save: {error}' : 'Speichern fehlgeschlagen: {error}', { error: error.message }), 'error');
+                        save.disabled = cancel.disabled = editor.disabled = false;
+                    } finally {
+                        tableInlineBusy = false;
+                    }
+                });
             }
 
             const table = document.createElement('table');
@@ -4157,6 +4538,13 @@
             empty.className = 'p-6 text-sm text-slate-500 dark:text-slate-400';
             empty.setAttribute('role', 'status');
             function renderRows(focusGroupKey = null) {
+                if (tableInlineDraft && table.contains(tableInlineDraft.cell)) {
+                    if (tableInlineDraft.editor.value !== tableInlineDraft.initial)
+                        showToast(t('table.inlineDiscarded', document.documentElement.lang === 'en'
+                            ? 'The unsaved table edit was discarded.' : 'Die ungespeicherte Tabellenänderung wurde verworfen.'), 'warning');
+                    tableInlineDraft = null;
+                }
+                editingCell = null;
                 table.querySelectorAll('tbody').forEach(body => body.remove());
                 const visibleTasks = filterTasksForTable(filteredTasks, tableFilters, getValues);
                 const visibleIds = new Set(visibleTasks.map(task => task.id));
@@ -4296,33 +4684,21 @@
                             open.className = 'task-table-title';
                             open.textContent = values.title;
                             open.addEventListener('click', () => window.selectTask(task.id));
-                            titleContent.append(open, createTaskActionsButton(task.id));
+                            titleContent.append(open);
+                            titleContent.append(createTaskActionsButton(task.id,
+                                () => startEdit(titleContent, task, 'title', tableColumns[1].label)));
                             title.append(titleContent);
                             row.append(title);
-                            for (const value of [values.owner, values.status, values.taskType, values.project, values.deliverable]) {
+                            for (const field of ['owner', 'status', 'taskType', 'project', 'deliverable', 'tags', 'estimatedHours', 'budgetHours', 'billingType']) {
                                 const cell = document.createElement('td');
-                                cell.textContent = value;
+                                editableCell(cell, task, field, values[field], tableColumns.find(column => column.key === field).label);
                                 row.append(cell);
                             }
-                            const tagsCell = document.createElement('td');
-                            if (!Array.isArray(task.tags) || !task.tags.length) {
-                                tagsCell.textContent = values.tags;
-                            } else {
-                                const tags = document.createElement('div');
-                                tags.className = 'task-table-tags';
-                                for (const tag of task.tags) {
-                                    const badge = document.createElement('span');
-                                    const color = tagsConfig[tag] || '#475569';
-                                    badge.className = 'task-table-tag';
-                                    badge.textContent = tag;
-                                    badge.style.color = color;
-                                    badge.style.backgroundColor = `${color}20`;
-                                    badge.style.borderColor = `${color}40`;
-                                    tags.append(badge);
-                                }
-                                tagsCell.append(tags);
+                            for (const field of ['createdBy', 'createdAt']) {
+                                const cell = document.createElement('td');
+                                cell.textContent = values[field];
+                                row.append(cell);
                             }
-                            row.append(tagsCell);
                             body.append(row);
                         }
                     }
@@ -4817,11 +5193,12 @@
         function matchesBoardFilters(task) {
             const showArchived = document.getElementById('filter-archived').checked;
             const oMatch = selectedFilterOwners.length === 0 || selectedFilterOwners.includes(task.owner);
+            const creatorMatch = selectedFilterCreators.length === 0 || selectedFilterCreators.includes(task.userId);
             const tMatch = selectedFilterTypes.length === 0 || selectedFilterTypes.includes(task.taskType);
             const tags = Array.isArray(task.tags) ? task.tags : [];
             const tagMatch = selectedFilterTags.length === 0 || selectedFilterTags.some(tag => tags.includes(tag));
             const archiveMatch = showArchived ? task.isArchived === true : task.isArchived !== true;
-            return oMatch && tMatch && tagMatch && archiveMatch;
+            return oMatch && creatorMatch && tMatch && tagMatch && archiveMatch;
         }
 
         function getFilteredTasks() {
@@ -5659,7 +6036,7 @@
             taskActionsMenu.style.top = `${top}px`;
         }
 
-        function createTaskActionsButton(taskId) {
+        function createTaskActionsButton(taskId, editTitle = null) {
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'task-actions-trigger';
@@ -5701,6 +6078,11 @@
                     line.className = 'task-actions-separator';
                     menu.append(line);
                 };
+                if (editTitle) {
+                    addAction(t('table.editTitle', document.documentElement.lang === 'en'
+                        ? 'Edit title' : 'Titel bearbeiten'), editTitle);
+                    separator();
+                }
                 if (!task.isArchived && (!activeProjectBoardId ||
                     (activeProjectBoard && task.projectId === activeProjectBoardId))) {
                     const label = document.createElement('div');
@@ -5907,6 +6289,17 @@
             heading.replaceChildren(icon, content);
         }
 
+        function renderTaskCreationInfo(task) {
+            const info = document.getElementById('task-creation-info');
+            info.classList.toggle('hidden', !task);
+            if (!task) return;
+            const english = document.documentElement.lang === 'en';
+            document.getElementById('task-created-by-label').textContent = t('task.createdBy', english ? 'Created by' : 'Erstellt von');
+            document.getElementById('task-created-at-label').textContent = t('task.createdAt', english ? 'Create Date' : 'Erstellungsdatum');
+            document.getElementById('task-created-by').textContent = task.createdBy || '—';
+            document.getElementById('task-created-at').textContent = formatTaskCreationDate(task.createdAt);
+        }
+
         window.openAddTaskModal = async function(column = "ToDo", deliverableId = '', projectBoardColumnId = '') {
             if (!canLeaveComment()) return;
             if (!closeHierarchyEntityPanel()) return;
@@ -5930,6 +6323,7 @@
                 }
             }
             renderTaskPanelHeading('');
+            renderTaskCreationInfo(null);
             document.getElementById('task-form').reset();
             document.getElementById('task-hierarchy-section').open = window.viewTabs?.current() !== 'kanban';
             document.getElementById('task-estimated-hours').value = "";
@@ -5973,6 +6367,7 @@
             resetComments(task.id);
             form.querySelector('#modal-title').value = task.title;
             renderTaskPanelHeading(task.id, task.title);
+            renderTaskCreationInfo(task);
             form.querySelector('#modal-type').value = task.taskType;
             form.querySelector('#modal-owner').value = task.owner;
             form.querySelector('#modal-d365-link').value = task.d365Link || "";
@@ -5995,7 +6390,7 @@
             if (event && event.target.closest('button, a')) return;
             if (!canLeaveComment()) return;
             if (!closeHierarchyEntityPanel()) return;
-            if (tableBulkBusy) {
+            if (tableBulkBusy || tableInlineBusy) {
                 showToast(t('tableBulk.working', 'Bearbeitung läuft …'), 'warning');
                 return;
             }
@@ -6497,6 +6892,7 @@
         function updateAllDropdowns() {
             updateConfiguredDropdowns(); // For Task Types
             renderOwnerFilterDropdown();
+            renderCreatorFilterDropdown();
             renderTagFilterDropdown();
         }
 
@@ -7338,6 +7734,27 @@
             return String(Math.round(hours * 100) / 100).replace('.', ',') + 'h';
         }
 
+        function parseTableHoursInput(text) {
+            const value = text.trim();
+            if (!value) return 0;
+            if (/^\d+(?:[.,]\d+)?$/.test(value)) {
+                const hours = Math.round(Number(value.replace(',', '.')) * 100) / 100;
+                return Number.isFinite(hours) ? hours : null;
+            }
+            const duration = /^\d+(?:[.,]\d+)?\s*(?:d|t|pt|tage?|h|std\.?|stunden?|m|min\.?|minuten?)(?:\s+\d+(?:[.,]\d+)?\s*(?:d|t|pt|tage?|h|std\.?|stunden?|m|min\.?|minuten?))*$/i;
+            if (!duration.test(value)) return null;
+            const units = new Set();
+            let hours = 0;
+            for (const match of value.matchAll(/(\d+(?:[.,]\d+)?)\s*(d|t|pt|tage?|h|std\.?|stunden?|m|min\.?|minuten?)(?=\s|$)/gi)) {
+                const unit = /^(d|t|pt)/i.test(match[2]) ? 'd' : /^(h|s)/i.test(match[2]) ? 'h' : 'm';
+                if (units.has(unit)) return null;
+                units.add(unit);
+                hours += Number(match[1].replace(',', '.')) * (unit === 'd' ? 8 : unit === 'h' ? 1 : 1 / 60);
+            }
+            const rounded = Math.round(hours * 100) / 100;
+            return Number.isFinite(rounded) ? rounded : null;
+        }
+
         // Shared with hierarchy.js (classic script) for the deliverable estimate form
         window.parseHoursInput = parseHoursInput;
         window.formatHoursValue = formatHoursValue;
@@ -8063,6 +8480,7 @@
                 syncTableSubgrouping();
                 updateConnectionUI();
                 renderOwnerFilterDropdown();
+                renderCreatorFilterDropdown();
                 renderTypeFilterDropdown();
                 renderTagFilterDropdown();
                 renderBoard();
@@ -8072,6 +8490,7 @@
                     if (taskId)
                         document.getElementById('task-panel-actions').replaceChildren(createTaskActionsButton(taskId));
                     renderTaskPanelHeading(taskId, document.getElementById('modal-title').value);
+                    renderTaskCreationInfo(tasks.find(task => task.id === taskId));
                 }
             });
             document.getElementById('modal-title').addEventListener('input', event => {
@@ -8106,6 +8525,17 @@
                 fitFilterDropdown(filterOwnerDropdown);
                 filterTypeDropdown.classList.add('hidden');
                 filterTagsDropdown.classList.add('hidden');
+                filterCreatorDropdown.classList.add('hidden');
+            });
+            filterCreatorTrigger.addEventListener('click', (e) => {
+                e.stopPropagation();
+                closeSelectDropdowns();
+                renderCreatorFilterDropdown();
+                filterCreatorDropdown.classList.toggle('hidden');
+                fitFilterDropdown(filterCreatorDropdown);
+                filterOwnerDropdown.classList.add('hidden');
+                filterTypeDropdown.classList.add('hidden');
+                filterTagsDropdown.classList.add('hidden');
             });
             filterTypeTrigger.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -8115,6 +8545,7 @@
                 fitFilterDropdown(filterTypeDropdown);
                 filterOwnerDropdown.classList.add('hidden');
                 filterTagsDropdown.classList.add('hidden');
+                filterCreatorDropdown.classList.add('hidden');
             });
             filterTagsTrigger.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -8124,12 +8555,14 @@
                 fitFilterDropdown(filterTagsDropdown);
                 filterOwnerDropdown.classList.add('hidden');
                 filterTypeDropdown.classList.add('hidden');
+                filterCreatorDropdown.classList.add('hidden');
             });
             filterOwnerDropdown.addEventListener('click', (e) => e.stopPropagation());
+            filterCreatorDropdown.addEventListener('click', (e) => e.stopPropagation());
             filterTypeDropdown.addEventListener('click', (e) => e.stopPropagation());
             filterTagsDropdown.addEventListener('click', (e) => e.stopPropagation());
             window.addEventListener('resize', () => {
-                [filterOwnerDropdown, filterTypeDropdown, filterTagsDropdown,
+                [filterOwnerDropdown, filterCreatorDropdown, filterTypeDropdown, filterTagsDropdown,
                     document.getElementById('group-primary-dropdown'), document.getElementById('group-secondary-dropdown'),
                     document.getElementById('language-selector-dropdown'), document.getElementById('table-grouping-dropdown'),
                     document.getElementById('table-subgrouping-dropdown')]

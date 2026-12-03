@@ -139,6 +139,11 @@ namespace PrKanban.Models
         /// </summary>
         public string UserId { get; set; } = string.Empty;
 
+        /// <summary>Display name of the account that created this task.</summary>
+        [NotMapped]
+        public string? CreatedBy => User is null ? null :
+            string.IsNullOrWhiteSpace(User.FullName) ? User.UserName : User.FullName;
+
         /// <summary>
         /// UTC timestamp when task was created
         /// </summary>
@@ -153,6 +158,7 @@ namespace PrKanban.Models
         /// <summary>
         /// Reference to the User who owns this task
         /// </summary>
+        [JsonIgnore]
         public virtual ApplicationUser? User { get; set; }
 
         /// <summary>

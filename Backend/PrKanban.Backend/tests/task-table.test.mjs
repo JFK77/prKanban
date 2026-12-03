@@ -111,6 +111,16 @@ test('sorts naturally in both directions and preserves the existing order for ti
         compareTasksForTable(a, b, null, values, fallback)).map(task => task.id), ['1', '2', '3']);
 });
 
+test('creation dates sort chronologically instead of by localized display text', () => {
+    const tasks = [
+        { createdAt: '2026-12-01T10:00:00', display: '1.12.2026' },
+        { createdAt: '2026-02-15T10:00:00', display: '15.2.2026' }
+    ];
+    const sorted = [...tasks].sort((a, b) => compareTasksForTable(a, b,
+        { key: 'createdAt', direction: 'asc' }, task => ({ createdAt: task.display }), () => 0));
+    assert.equal(sorted[0], tasks[1]);
+});
+
 test('export rows preserve grouped order and requested column order, including empty values', () => {
     const groups = [
         { tasks: [{ id: 'P-2', title: 'Second', tags: 'Backend, Urgent' }] },

@@ -21,6 +21,110 @@ async function unusedPort() {
     return port;
 }
 
+test('task creation metadata identifies the creator and survives another user editing', async t => {
+    const build = spawnSync('dotnet', ['build', join(backend, 'PrKanban.Backend.csproj'), '--no-restore'], { encoding: 'utf8' });
+    assert.equal(build.status, 0, build.stdout + build.stderr);
+    const schema = spawnSync('dotnet', ['ef', 'dbcontext', 'script', '--project',
+        join(backend, 'PrKanban.Backend.csproj'), '--no-build'], { encoding: 'utf8' });
+    if (schema.status !== 0 && /dotnet-ef|Could not execute/i.test(schema.stdout + schema.stderr)) {
+        t.skip('dotnet-ef is required to generate the isolated schema');
+        return;
+    }
+    assert.equal(schema.status, 0, schema.stdout + schema.stderr);
+    const dir = await mkdtemp(join(tmpdir(), 'prkanban-creator-test-'));
+    const databasePath = join(dir, 'test.db');
+    const initialDb = new DatabaseSync(databasePath);
+    initialDb.exec(schema.stdout);
+    initialDb.exec('CREATE TABLE "__EFMigrationsHistory" ("MigrationId" TEXT PRIMARY KEY, "ProductVersion" TEXT NOT NULL)');
+    const record = initialDb.prepare('INSERT INTO "__EFMigrationsHistory" VALUES (?, ?)');
+    for (const migration of await readdir(join(backend, 'Migrations'))) {
+        if (/^\d{14}_.*\.cs$/.test(migration) && !migration.endsWith('.Designer.cs'))
+            record.run(migration.slice(0, -3), '10.0.15');
+    }
+    initialDb.close();
+    const base = `http://127.0.0.1:${await unusedPort()}`;
+    const child = spawn('dotnet', [dll], {
+        cwd: backend,
+        env: {
+            ...process.env, ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: base,
+            Logging__LogLevel__Default: 'Warning', ConnectionStrings__DefaultConnection: `Data Source=${databasePath}`
+        },
+        stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let output = '';
+    child.stdout.on('data', data => { output += data.toString(); });
+    child.stderr.on('data', data => { output += data.toString(); });
+    t.after(async () => {
+        if (child.exitCode === null) {
+            const exited = once(child, 'exit');
+            child.kill();
+            await exited;
+        }
+        await rm(dir, { recursive: true, force: true });
+    });
+    for (let i = 0; i < 100; i++) {
+        if (child.exitCode !== null) throw new Error(`Backend exited: ${output}`);
+        try {
+            if ((await fetch(`${base}/api/v1/tasks`)).status === 401) break;
+        } catch { /* Waiting for startup. */ }
+        if (i === 99) throw new Error(`Backend did not start: ${output}`);
+        await new Promise(resolveWait => setTimeout(resolveWait, 100));
+    }
+    async function request(path, method = 'GET', body, cookie) {
+        const response = await fetch(`${base}${path}`, {
+            method,
+            headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(cookie ? { Cookie: cookie } : {}) },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) })
+        });
+        return response;
+    }
+    const password = 'TestPass123';
+    for (const email of ['creator@example.test', 'editor@example.test']) {
+        const response = await request('/api/v1/auth/register', 'POST', { email, password, confirmPassword: password });
+        assert.equal(response.status, 200, await response.text());
+    }
+    const db = new DatabaseSync(databasePath);
+    db.exec(`INSERT OR IGNORE INTO "AspNetUserRoles" ("UserId", "RoleId")
+        SELECT u."Id", r."Id" FROM "AspNetUsers" u, "AspNetRoles" r
+        WHERE u."Email" = 'creator@example.test' AND r."Name" = 'Admin';`);
+    db.close();
+    async function login(email) {
+        const response = await request('/api/v1/auth/login', 'POST', { email, password });
+        assert.equal(response.status, 200, await response.clone().text());
+        return response.headers.getSetCookie().find(value => value.startsWith('.AspNetCore.Identity.Application=')).split(';')[0];
+    }
+    const creator = await login('creator@example.test');
+    const editor = await login('editor@example.test');
+    async function create(path, body) {
+        const response = await request(path, 'POST', body, creator);
+        assert.equal(response.status, 201, await response.clone().text());
+        return response.json();
+    }
+    const customer = await create('/api/v1/hierarchy/customers', { name: 'Customer' });
+    const project = await create('/api/v1/hierarchy/projects', { name: 'Project', customerId: customer.id, shortKey: 'META' });
+    const deliverable = await create('/api/v1/hierarchy/deliverables', { name: 'Deliverable', projectId: project.id, budgetHours: 0 });
+    const created = (await create('/api/v1/tasks', {
+        title: 'Metadata task', deliverableId: deliverable.id, userId: 'spoofed'
+    })).data;
+    assert.equal(created.createdBy, 'creator');
+    assert.notEqual(created.userId, 'spoofed');
+    assert.ok(created.createdAt);
+    assert.equal(created.user, undefined);
+    const updatedResponse = await request(`/api/v1/tasks/${created.id}`, 'PUT', { title: 'Changed', userId: 'spoofed' }, editor);
+    assert.equal(updatedResponse.status, 200, await updatedResponse.clone().text());
+    const updated = (await updatedResponse.json()).data;
+    for (const task of [
+        updated,
+        (await (await request(`/api/v1/tasks/${created.id}`, 'GET', undefined, editor)).json()).data,
+        (await (await request('/api/v1/tasks', 'GET', undefined, editor)).json()).data.tasks[0]
+    ]) {
+        assert.equal(task.userId, created.userId);
+        assert.equal(task.createdBy, created.createdBy);
+        assert.equal(task.createdAt.replace(/Z$/, ''), created.createdAt.replace(/Z$/, ''));
+        assert.equal(task.user, undefined);
+    }
+});
+
 test('shared board settings migrate, persist across users and restart, and validate their scope', async t => {
     const build = spawnSync('dotnet', ['build', join(backend, 'PrKanban.Backend.csproj'), '--no-restore'], { encoding: 'utf8' });
     assert.equal(build.status, 0, build.stdout + build.stderr);

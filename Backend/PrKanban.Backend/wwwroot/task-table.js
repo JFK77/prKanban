@@ -44,7 +44,9 @@ export function filterTasksForTable(tasks, filters, getValues) {
 
 export function compareTasksForTable(a, b, sort, getValues, fallback) {
     if (!sort) return fallback(a, b);
-    const comparison = tableCollator.compare(getValues(a)[sort.key], getValues(b)[sort.key]);
+    const comparison = sort.key === 'createdAt'
+        ? tableCollator.compare(a.createdAt || '', b.createdAt || '')
+        : tableCollator.compare(getValues(a)[sort.key], getValues(b)[sort.key]);
     return (sort.direction === 'desc' ? -comparison : comparison) || fallback(a, b);
 }
 

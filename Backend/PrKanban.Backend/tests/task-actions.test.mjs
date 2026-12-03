@@ -9,7 +9,7 @@ const end = html.indexOf('        window.createTaskActionsButton = createTaskAct
 assert.ok(start >= 0 && end > start);
 const code = html.slice(start, end) + '\nwindow.create = createTaskActionsButton;';
 
-function harness(task, projectBoard = null, language = 'en') {
+function harness(task, projectBoard = null, language = 'en', editTitle = null) {
     class Element {
         constructor() { this.children = []; this.attributes = {}; this.listeners = {}; this.style = {}; this.isConnected = true; }
         setAttribute(name, value) { this.attributes[name] = value; }
@@ -36,7 +36,7 @@ function harness(task, projectBoard = null, language = 'en') {
         activeProjectBoardId: projectBoard ? 'project' : '', activeProjectBoard: projectBoard,
         t: (key, fallback) => fallback, getColLabel: column => column, showToast() {}
     });
-    const trigger = window.create(task.id);
+    const trigger = window.create(task.id, editTitle);
     trigger.listeners.click({ stopPropagation() {} });
     return { trigger, menu: body.children[0], items: body.children[0].children.filter(item => item.attributes.role === 'menuitem'), calls };
 }
@@ -82,4 +82,14 @@ test('copy link action uses the selected language', () => {
     const task = { id: 'one', title: 'Task one', taskType: 'Feature', column: 'ToDo', subColumn: 'Doing' };
     assert.ok(harness(task, null, 'de').items.some(item => item.textContent === 'Link kopieren'));
     assert.ok(harness(task, null, 'en').items.some(item => item.textContent === 'Copy Link'));
+});
+
+test('table actions can edit the title without adding an action in other views', () => {
+    const task = { id: 'one', title: 'Task one', taskType: 'Feature', column: 'ToDo', subColumn: 'Doing' };
+    let edited = false;
+    const table = harness(task, null, 'en', () => { edited = true; });
+    table.items.find(item => item.textContent === 'Edit title').listeners.click();
+    assert.equal(edited, true);
+    assert.ok(!harness(task).items.some(item => item.textContent === 'Edit title'));
+    assert.ok(harness(task, null, 'de', () => {}).items.some(item => item.textContent === 'Titel bearbeiten'));
 });

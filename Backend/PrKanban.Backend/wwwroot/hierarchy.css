@@ -50,7 +50,7 @@ button.tree-name:hover { text-decoration: underline; }
 .dark .view-tab { color: #94a3b8; }
 .dark .view-tab[aria-selected="true"] { color: #f1f5f9; }
 @media (hover: none) { .tree-actions { opacity: 1; } }
-.task-table { width: 100%; min-width: 900px; border-collapse: collapse; background: white; font-size: 13px; }
+.task-table { width: 100%; min-width: 1400px; border-collapse: collapse; background: white; font-size: 13px; }
 .task-table th, .task-table td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: middle; }
 .task-table thead th { color: #64748b; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .task-table-sort { display: flex; align-items: center; gap: 6px; min-height: 20px; text-align: left; }
@@ -75,6 +75,14 @@ button.tree-name:hover { text-decoration: underline; }
 .task-table-row.is-selected { background: #eff6ff; }
 .task-table-title { text-align: left; color: #0f172a; font-weight: 600; overflow-wrap: anywhere; }
 .task-table-title-content { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.task-table-edit { min-width: 2em; max-width: 100%; padding: 5px; border: 1px solid transparent; border-radius: 6px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.task-table-edit:hover, .task-table-edit:focus-visible { border-color: #94a3b8; background: #f1f5f9; }
+.task-table-edit:disabled { cursor: not-allowed; opacity: .6; }
+.task-table-edit-container { display: flex; align-items: center; gap: 4px; min-width: 160px; }
+.task-table-editor { width: 100%; min-width: 90px; padding: 5px; border: 1px solid #94a3b8; border-radius: 6px; background: white; color: #1e293b; }
+.task-table-edit-save, .task-table-edit-cancel { padding: 4px; border-radius: 4px; font-size: 16px; }
+.task-table-edit-save:hover, .task-table-edit-cancel:hover { background: #e2e8f0; }
+.task-table-editor:focus-visible, .task-table-edit-save:focus-visible, .task-table-edit-cancel:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .task-actions-trigger { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; border-radius: 6px; color: #64748b; cursor: pointer; }
 .task-actions-trigger:hover, .task-actions-trigger:focus-visible { background: #e2e8f0; color: #1e293b; }
 .task-actions-trigger:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
@@ -100,6 +108,8 @@ button.tree-name:hover { text-decoration: underline; }
 .dark .task-table-group th, .dark .task-table-row:hover, .dark .task-table-row:focus-within { background: #1e293b; }
 .dark .task-table-row.is-selected { background: #1e3a5f; }
 .dark .task-table-title { color: #f1f5f9; }
+.dark .task-table-edit:hover, .dark .task-table-edit:focus-visible, .dark .task-table-edit-save:hover, .dark .task-table-edit-cancel:hover { background: #334155; }
+.dark .task-table-editor { background: #1e293b; color: #f1f5f9; border-color: #64748b; }
 .dark .task-table-status { background: #1e3a8a; color: #bfdbfe; }
 .dark .task-table-filter { background: #1e293b; border-color: #475569; color: #f1f5f9; }
 .dark .task-table-sort:hover { color: #93c5fd; }

@@ -62,7 +62,7 @@ namespace PrKanban.Controllers
             [FromQuery] int skip = 0,
             [FromQuery] int take = 100)
         {
-            var query = _context.Tasks.Include(t => t.Ordering)
+            var query = _context.Tasks.Include(t => t.User).Include(t => t.Ordering)
                 .Include(t => t.StatusHistory)
                 .Include(t => t.DeliverableAssignment).ThenInclude(a => a!.Deliverable)
                 .ThenInclude(d => d.Project).ThenInclude(p => p.Customer)
@@ -111,6 +111,7 @@ namespace PrKanban.Controllers
         public async Task<IActionResult> GetTask(string id)
         {
             var task = await _context.Tasks
+                .Include(t => t.User)
                 .Include(t => t.Ordering)
                 .Include(t => t.StatusHistory)
                 .Include(t => t.DeliverableAssignment).ThenInclude(a => a!.Deliverable)
@@ -227,6 +228,7 @@ namespace PrKanban.Controllers
             });
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            await _context.Entry(task).Reference(t => t.User).LoadAsync(cancellationToken);
             _logger.LogInformation($"Task {task.Id} created by user {userId}");
 
             return CreatedAtAction(nameof(GetTask), new { id = task.Id }, new { success = true, data = task });
@@ -365,7 +367,7 @@ namespace PrKanban.Controllers
             await transaction.CommitAsync(cancellationToken);
             
             // Reload the task to get updated values
-            task = await _context.Tasks.Include(t => t.Ordering)
+            task = await _context.Tasks.Include(t => t.User).Include(t => t.Ordering)
                 .Include(t => t.StatusHistory)
                 .Include(t => t.DeliverableAssignment).ThenInclude(a => a!.Deliverable)
                 .ThenInclude(d => d.Project).ThenInclude(p => p.Customer)
