@@ -268,6 +268,28 @@ namespace PrKanban.Migrations
                     b.ToTable("BoardConfigs");
                 });
 
+            modelBuilder.Entity("PrKanban.Models.BoardWipLimit", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(800)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Limit")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProjectBoardColumnId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Key");
+
+                    b.HasIndex("ProjectBoardColumnId");
+
+                    b.ToTable("BoardWipLimits", t =>
+                        {
+                            t.HasCheckConstraint("CK_BoardWipLimits_Limit", "\"Limit\" IS NULL OR \"Limit\" > 0");
+                        });
+                });
+
             modelBuilder.Entity("PrKanban.Models.Customer", b =>
                 {
                     b.Property<string>("Id")
@@ -697,6 +719,26 @@ namespace PrKanban.Migrations
                     b.ToTable("TaskStatusEvents");
                 });
 
+            modelBuilder.Entity("PrKanban.Models.TaskTypeDefinition", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PathJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Name");
+
+                    b.ToTable("TaskTypeDefinitions");
+                });
+
             modelBuilder.Entity("PrKanban.Models.TimeEntry", b =>
                 {
                     b.Property<string>("Id")
@@ -838,6 +880,14 @@ namespace PrKanban.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("PrKanban.Models.BoardWipLimit", b =>
+                {
+                    b.HasOne("PrKanban.Models.ProjectBoardColumn", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectBoardColumnId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("PrKanban.Models.CustomerDetails", b =>

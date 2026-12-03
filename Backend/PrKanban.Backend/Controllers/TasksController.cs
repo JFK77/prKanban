@@ -151,6 +151,18 @@ namespace PrKanban.Controllers
             await _context.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE ProjectDetails SET LastTaskNumber = LastTaskNumber + 1 WHERE ProjectId = {deliverable.ProjectId}",
                 cancellationToken);
+            var taskType = string.IsNullOrWhiteSpace(request.TaskType) ? "task" : request.TaskType;
+            if (string.IsNullOrWhiteSpace(request.TaskType))
+            {
+                await _context.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT OR IGNORE INTO "TaskTypeDefinitions" ("Name", "Color", "PathJson")
+                    VALUES ({"task"}, {"#64748b"}, {"[\"ToDo\",\"Analysis\",\"InProgress\",\"Done\"]"});
+                    """, cancellationToken);
+            }
+            else if (!await _context.TaskTypeDefinitions.AnyAsync(type => type.Name == taskType, cancellationToken))
+            {
+                return BadRequest(new { success = false, error = new { code = "INVALID_TASK_TYPE", message = "The selected task type no longer exists. Reload the board." } });
+            }
             var taskNumberSequence = await _context.Database
                 .SqlQuery<int>($"SELECT LastTaskNumber AS Value FROM ProjectDetails WHERE ProjectId = {deliverable.ProjectId}")
                 .SingleAsync(cancellationToken);
@@ -175,7 +187,7 @@ namespace PrKanban.Controllers
                 Id = $"{deliverable.Project.Details.ShortKey}-T-{Guid.NewGuid():N}",
                 TaskNumber = $"{deliverable.Project.Details.ShortKey}-{taskNumberSequence}",
                 Title = request.Title,
-                TaskType = request.TaskType ?? "task",
+                TaskType = taskType,
                 Owner = string.IsNullOrWhiteSpace(request.Owner) ? deliverable.Project.Details.DefaultAssignee : request.Owner,
                 Customer = request.Customer,
                 Description = TaskDescriptionSanitizer.Sanitize(request.Description),
@@ -231,6 +243,7 @@ namespace PrKanban.Controllers
             if (string.IsNullOrEmpty(userId))
                 return Unauthorized();
 
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
             var task = await _context.Tasks
                 .Include(t => t.Ordering)
                 .Include(t => t.DeliverableAssignment)
@@ -240,6 +253,10 @@ namespace PrKanban.Controllers
 
             if (task == null)
                 return NotFound(new { success = false, error = new { code = "NOT_FOUND", message = "Task not found" } });
+
+            if (!string.IsNullOrEmpty(request.TaskType) && request.TaskType != task.TaskType &&
+                !await _context.TaskTypeDefinitions.AnyAsync(type => type.Name == request.TaskType, cancellationToken))
+                return BadRequest(new { success = false, error = new { code = "INVALID_TASK_TYPE", message = "The selected task type no longer exists. Reload the board." } });
 
             var previousProjectId = task.DeliverableAssignment?.Deliverable?.ProjectId;
             var previousMasterColumn = MasterBoardColumns.Normalize(task.ColumnName);
@@ -345,6 +362,7 @@ namespace PrKanban.Controllers
             }
 
             await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             
             // Reload the task to get updated values
             task = await _context.Tasks.Include(t => t.Ordering)

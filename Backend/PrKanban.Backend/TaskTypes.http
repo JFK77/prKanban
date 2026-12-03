@@ -1,0 +1,36 @@
+@baseUrl = http://localhost:5000
+# Sign in as an administrator in the REST client and supply its authentication cookie.
+@cookie = .AspNetCore.Identity.Application=REPLACE_ME
+
+### Read shared definitions (Admin or User)
+GET {{baseUrl}}/api/v1/task-types
+Cookie: {{cookie}}
+
+### Create a type (Admin)
+POST {{baseUrl}}/api/v1/task-types
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"name":"Review","color":"#123456","path":["ToDo","InProgress","Done"]}
+
+### Rename or update it (Admin)
+PUT {{baseUrl}}/api/v1/task-types?name=Review
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"name":"Review / QA","color":"#654321","path":["ToDo","Analysis","InProgress","Done"]}
+
+### Import confirmed local definitions without removing other types (Admin)
+POST {{baseUrl}}/api/v1/task-types/import
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"types":[{"name":"Review / QA","color":"#abcdef","path":["ToDo","Done"]}]}
+
+### Delete an unused type (Admin); in-use types return 409
+DELETE {{baseUrl}}/api/v1/task-types?name=Review%20%2F%20QA
+Cookie: {{cookie}}
+
+### Missing type returns 404
+DELETE {{baseUrl}}/api/v1/task-types?name=Does%20not%20exist
+Cookie: {{cookie}}

@@ -11,10 +11,45 @@ migration when setting up an existing checkout.
 
 The API is available at `http://localhost:5000` with the `http` launch profile.
 
-WIP limits can be configured independently for each Doing and Done subcolumn by
-clicking its count. A limit warns when exceeded but does not block moves. The
-current backend has no board-config endpoint, so these settings persist only in
-the browser's local storage.
+WIP limits can be configured by clicking a column or subcolumn count. Main-board
+Doing and Done lanes and each project board's columns or sublanes have separate
+limits. Limits are shared in the database, refreshed when loading tasks or
+switching boards, and warn when exceeded without blocking moves. Admin and User
+roles can change them.
+
+Existing browser-local WIP settings are not automatically imported: different
+browsers may contain conflicting values. After updating, review and re-enter
+the desired shared limits. The previous values remain under the browser's
+`kanban_wipLimits` localStorage key. The migration initializes the original
+main-board Doing defaults (To Do 5, Analysis 4,
+In Progress 3); project-board limits are initially unset.
+
+- `GET /api/v1/board-wip-limits` - Read all shared limits
+- `PUT /api/v1/board-wip-limits` - Set or clear one column/lane limit
+
+Task-type names, colors and permitted workflow columns are shared in the
+database for all main and project boards. Admins manage them under
+**Administration > Task Types**; Admins and Users can read them. Renaming a
+type updates its tasks atomically. A type in use cannot be deleted: reassign
+its tasks first. Deleting a type never deletes tasks.
+
+The migration retains every existing task type, using a neutral color and full
+workflow when no shared configuration exists, and supplies the original default
+types. Browser-local configurations are not imported automatically because
+browsers can disagree. An administrator can use **Import local task types** in
+Administration on the relevant browser: after confirmation, matching shared
+colors and workflows are overwritten and new types are added; other types and
+tasks are retained. The local data is not deleted. Review workflows and colors
+after migration, particularly when more than one browser was used.
+
+- `GET /api/v1/task-types` - Read shared definitions
+- `POST /api/v1/task-types` - Create a definition (Admin)
+- `PUT /api/v1/task-types?name=...` - Update or rename a definition (Admin)
+- `DELETE /api/v1/task-types?name=...` - Delete an unused definition (Admin)
+- `POST /api/v1/task-types/import` - Import browser-local definitions (Admin)
+
+Tags remain in browser local storage; the current backend has no board-config
+endpoint.
 
 The four board columns can be collapsed independently using their side tabs.
 Their open/closed state is shared across all visible swimlanes and is retained

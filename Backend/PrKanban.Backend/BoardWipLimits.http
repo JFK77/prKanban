@@ -1,0 +1,27 @@
+@baseUrl = http://localhost:5000
+@cookie = replace-with-authentication-cookie
+
+### Read shared limits
+GET {{baseUrl}}/api/v1/board-wip-limits
+Cookie: {{cookie}}
+
+### Set the main-board In Progress Doing limit
+PUT {{baseUrl}}/api/v1/board-wip-limits
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"projectId": null, "columnId": "InProgress", "lane": "Doing", "limit": 4}
+
+### Clear a project-board column limit (replace the IDs)
+PUT {{baseUrl}}/api/v1/board-wip-limits
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"projectId": "project-id", "columnId": "column-id", "lane": "All", "limit": null}
+
+### Invalid main-board lane
+PUT {{baseUrl}}/api/v1/board-wip-limits
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"projectId": null, "columnId": "InProgress", "lane": "All", "limit": 2}

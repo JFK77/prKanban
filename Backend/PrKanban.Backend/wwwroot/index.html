@@ -24,7 +24,7 @@
     <!-- FontAwesome for icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- API Client (must load before other scripts) -->
-    <script src="api-client.js?v=attachment-scan-2"></script>
+    <script src="api-client.js?v=shared-types-1"></script>
     <script src="i18n.js?v=3" defer></script>
     <link rel="stylesheet" href="hierarchy.css?v=task-table-14">
     <script src="hierarchy.js?v=customer-filter-07" defer></script>
@@ -863,6 +863,11 @@
             <div id="task-table-bulk-toolbar" class="task-table-bulk-toolbar" aria-label="Mehrfachbearbeitung" hidden></div>
         </main>
     </section>
+
+    <div id="wip-legacy-notice" role="status" class="hidden items-center justify-between gap-3 bg-amber-100 px-4 py-2 text-sm text-amber-900 dark:bg-amber-900 dark:text-amber-100">
+        <span data-i18n="wip.legacyNotice">Bisherige lokale WIP-Limits werden nicht automatisch übernommen. Bitte prüfen und erneut einstellen.</span>
+        <button id="wip-legacy-dismiss" type="button" class="font-semibold underline" data-i18n="common.close">Schließen</button>
+    </div>
 
     <!-- Board Area -->
     <section id="kanban-panel" role="tabpanel" aria-labelledby="tab-kanban" class="board-area flex flex-1 overflow-hidden">
@@ -1977,6 +1982,12 @@
                 await window.AuthAPI.logout();
                 window.currentUser = null;
                 window.i18n.setUser(null);
+                ++wipLoadRevision;
+                wipLimits = {};
+                wipLimitsAvailable = false;
+                ++taskTypeLoadRevision;
+                workflowPaths = {};
+                taskTypesAvailable = false;
                 updateConnectionUI();
                 tasks = [];
                 activeProjectBoardId = '';
@@ -2017,30 +2028,6 @@
 
         function isPlainObject(value) {
             return value && typeof value === 'object' && !Array.isArray(value);
-        }
-
-        function migrateWorkflowPathConfig(inputPaths) {
-            let didMigrate = false;
-            const migrated = {};
-
-            Object.keys(inputPaths || {}).forEach((type) => {
-                const config = inputPaths[type];
-                if (Array.isArray(config)) {
-                    didMigrate = true;
-                    migrated[type] = {
-                        path: config,
-                        color: '#64748b'
-                    };
-                    return;
-                }
-
-                migrated[type] = {
-                    path: Array.isArray(config?.path) ? config.path : ["ToDo", "Done"],
-                    color: typeof config?.color === 'string' ? config.color : '#64748b'
-                };
-            });
-
-            return { migrated, didMigrate };
         }
 
         function getTaskTypeColor(taskType) {
@@ -2088,38 +2075,12 @@
             configSaveTimer = setTimeout(async () => {
                 try {
                     await window.BoardConfigAPI.updateBoardConfig({
-                        tagsConfig,
-                        workflowPaths,
-                        wipLimits
+                        tagsConfig
                     });
                 } catch (error) {
                     console.error("Could not sync board config to API:", error);
                 }
             }, 250);
-        }
-
-        async function flushBoardConfigSync(showErrorToast = true) {
-            if (!ensureAuthenticatedOrToast(t('auth.operationSaveBoard', 'Board-Konfiguration zu speichern'))) return false;
-            if (configSaveTimer) {
-                clearTimeout(configSaveTimer);
-                configSaveTimer = null;
-            }
-
-            try {
-                const result = await window.BoardConfigAPI.updateBoardConfig({
-                    tagsConfig,
-                    workflowPaths,
-                    wipLimits
-                });
-                if (!result?.success) throw new Error('Board configuration was not saved to the server.');
-                return true;
-            } catch (error) {
-                console.error("Could not flush board config to API:", error);
-                if (showErrorToast) {
-                    showToast(t('board.configSaveFailed', 'Konfiguration konnte nicht gespeichert werden.'));
-                }
-                return false;
-            }
         }
 
         async function loadBoardConfigFromCloud() {
@@ -2136,24 +2097,7 @@
                     tagsConfig = normalizeLegacySampleTags(cloudConfig.tagsConfig);
                 }
 
-                if (isPlainObject(cloudConfig.workflowPaths)) {
-                    const migrationResult = migrateWorkflowPathConfig(cloudConfig.workflowPaths);
-                    workflowPaths = migrationResult.migrated;
-                    if (migrationResult.didMigrate) {
-                        queueBoardConfigSync();
-                    }
-                }
-
-                if (isPlainObject(cloudConfig.wipLimits)) {
-                    Object.entries(cloudConfig.wipLimits).forEach(([key, limit]) => {
-                        wipLimits[key] = limit;
-                    });
-                }
-
                 saveToStorage('kanban_tagsConfig', tagsConfig);
-                saveToStorage('kanban_workflowPaths', workflowPaths);
-                saveToStorage('kanban_wipLimits', wipLimits);
-                window.dispatchEvent(new Event('tasktypecolorschanged'));
 
                 if (isExactLegacyDefaultTagSet(cloudConfig.tagsConfig)) {
                     queueBoardConfigSync();
@@ -2238,6 +2182,9 @@
         async function loadTasksFromCloud() {
             if (!window.currentUser) {
                 taskDataStatus = 'signedOut';
+                taskTypeLoadRevision++;
+                taskTypesAvailable = false;
+                workflowPaths = {};
                 tasks = [];
                 activeProjectBoardId = '';
                 activeProjectBoard = null;
@@ -2246,6 +2193,8 @@
                 renderBoard();
                 return;
             }
+            await Promise.all([loadSharedWipLimits(), loadSharedTaskTypes()]);
+            if (!window.currentUser) return;
             taskDataStatus = 'loading';
             try {
                 const apiTasks = [];
@@ -2791,7 +2740,9 @@
             return window.selectProjectBoard('');
         };
         window.selectProjectBoard = async function(projectId) {
-            ++projectBoardRequest;
+            const request = ++projectBoardRequest;
+            await loadSharedWipLimits();
+            if (request !== projectBoardRequest) return false;
             activeProjectBoardId = projectId || '';
             const project = projectBoardOptions.find(item => item.id === activeProjectBoardId);
             if (project) {
@@ -2857,27 +2808,69 @@
         }
         let tagsConfig = normalizeLegacySampleTags(loadFromStorage('kanban_tagsConfig', {}));
 
-        let workflowPaths = loadFromStorage('kanban_workflowPaths', {
-            "Installation": { path: ["ToDo", "InProgress", "Done"], color: "#10b981" }, // Green
-            "Typicals creation": { path: ["ToDo", "Analysis", "InProgress", "Done"], color: "#f97316" } // Orange
-        });
+        let workflowPaths = {};
+        let taskTypesAvailable = false;
+        let taskTypeLoadRevision = 0;
 
-        // --- Data Migration for backward compatibility ---
-        // This ensures that old local structures are normalized to the new object format.
-        const localMigrationResult = migrateWorkflowPathConfig(workflowPaths);
-        workflowPaths = localMigrationResult.migrated;
-        if (localMigrationResult.didMigrate) {
-            saveToStorage('kanban_workflowPaths', workflowPaths);
+        async function loadSharedTaskTypes() {
+            if (!window.currentUser) return;
+            const user = window.currentUser;
+            const revision = ++taskTypeLoadRevision;
+            try {
+                const types = await window.TaskTypeAPI.getTypes();
+                if (revision !== taskTypeLoadRevision || window.currentUser !== user) return;
+                if (types.some(type => !type || typeof type.name !== 'string' ||
+                    typeof type.color !== 'string' || !Array.isArray(type.path)))
+                    throw new Error('Invalid task type configuration');
+                workflowPaths = Object.fromEntries(types.map(type => [type.name, { color: type.color, path: type.path }]));
+                taskTypesAvailable = true;
+                window.dispatchEvent(new Event('tasktypecolorschanged'));
+            } catch (error) {
+                if (revision !== taskTypeLoadRevision || window.currentUser !== user) return;
+                console.error('Could not load shared task types:', error);
+                workflowPaths = {};
+                taskTypesAvailable = false;
+                showToast(t('types.loadFailed', 'Task-Typen konnten nicht geladen werden.'), 'warning');
+            }
         }
-        // --- End of Migration ---
+
         window.getTaskTypeColor = getTaskTypeColor;
         window.dispatchEvent(new Event('tasktypecolorschanged'));
         
-        const wipLimits = {
-            "ToDo": 5, "Analysis": 4, "InProgress": 3, "Done": null,
-            "ToDo:Done": null, "Analysis:Done": null, "InProgress:Done": null, "Done:Done": null,
-            ...loadFromStorage('kanban_wipLimits', {})
-        };
+        let wipLimits = {};
+        let wipLimitsAvailable = false;
+        let wipLoadRevision = 0;
+
+        async function loadSharedWipLimits() {
+            if (!window.currentUser) return;
+            const user = window.currentUser;
+            const revision = ++wipLoadRevision;
+            try {
+                const limits = await window.BoardWipLimitsAPI.getLimits();
+                if (revision !== wipLoadRevision || window.currentUser !== user) return;
+                wipLimits = limits;
+                wipLimitsAvailable = true;
+                if (localStorage.getItem('kanban_wipLimits') &&
+                    !localStorage.getItem('kanban_sharedWipNoticeShown')) {
+                    const notice = document.getElementById('wip-legacy-notice');
+                    notice.classList.remove('hidden');
+                    notice.classList.add('flex');
+                }
+            } catch (error) {
+                if (revision !== wipLoadRevision || window.currentUser !== user) return;
+                console.error('Could not load shared WIP limits:', error);
+                wipLimits = {};
+                wipLimitsAvailable = false;
+                showToast(t('wip.loadFailed', 'WIP-Limits konnten nicht geladen werden.'), 'warning');
+            }
+        }
+
+        document.getElementById('wip-legacy-dismiss').addEventListener('click', () => {
+            saveToStorage('kanban_sharedWipNoticeShown', true);
+            const notice = document.getElementById('wip-legacy-notice');
+            notice.classList.add('hidden');
+            notice.classList.remove('flex');
+        });
 
         function getWipLimitKey(column, subColumn) {
             return subColumn === "Doing" ? column : `${column}:Done`;
@@ -2914,6 +2907,11 @@
                 ? t('board.doing', 'Doing')
                 : subColumn === 'Done' ? t('board.done', 'Done') : '';
             const actionLabel = t('board.changeWip', 'Klicken, um WIP Limit anzupassen');
+            if (!wipLimitsAvailable) {
+                button.disabled = true;
+                button.textContent = t('wip.unavailable', 'WIP nicht verfügbar');
+                return { button, isOverWip: false };
+            }
             button.title = actionLabel;
             button.setAttribute('aria-label', `${actionLabel}: ${column.name}${subColumnLabel ? ` (${subColumnLabel})` : ''}`);
             if (isOverWip) {
@@ -2929,13 +2927,6 @@
             button.addEventListener('click', () =>
                 window.configureWipLimit(column.masterColumnName, subColumn, column.id));
             return { button, isOverWip };
-        }
-
-        function saveAllState() {
-            saveToStorage('kanban_tagsConfig', tagsConfig);
-            saveToStorage('kanban_workflowPaths', workflowPaths);
-            saveToStorage('kanban_wipLimits', wipLimits);
-            queueBoardConfigSync();
         }
 
         // --- UI ELEMENT SELECTORS ---
@@ -4650,7 +4641,9 @@
                         const badgeInner = `<span class="px-1.5 py-0.5 rounded border font-semibold ${badgeColor}">${escapeHtml(subColLabel)}</span>`;
 
                         let wipLimitPill = '';
-                        if (limit !== null && limit !== undefined) {
+                        if (!wipLimitsAvailable) {
+                            wipLimitPill = `<span class="text-[9px] text-slate-500">${escapeHtml(t('wip.unavailable', 'WIP nicht verfügbar'))}</span>`;
+                        } else if (limit !== null && limit !== undefined) {
                             const pillClass = isOverWip
                                 ? 'bg-red-600 text-white border-red-700 dark:bg-red-500/20 dark:text-red-300 dark:border-red-500/40 animate-pulse cursor-pointer hover:bg-red-700 dark:hover:bg-red-500/30'
                                 : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-700/50 cursor-pointer hover:bg-slate-300 dark:hover:bg-slate-700';
@@ -4787,7 +4780,7 @@
                 <div class="space-y-1.5 border-t border-slate-200 dark:border-slate-700/40 pt-2 mt-2 text-[10px]">
                     <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-user text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.owner', 'Zugewiesen an'))}: <strong class="text-slate-800 dark:text-white">${task.owner}</strong></span></div>
                     <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-building-user text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.customer', 'Kunde'))}: <strong class="text-slate-800 dark:text-white">${task.customer}</strong></span></div>
-                    <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-gears text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.type', 'Typ'))}: <strong class="text-slate-800 dark:text-white">${task.taskType}</strong></span></div>
+                    <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-gears text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.type', 'Typ'))}: <strong class="text-slate-800 dark:text-white">${escapeHtml(task.taskType)}</strong></span></div>
                 </div>
             `;
             return card;
@@ -5103,6 +5096,10 @@
 
         window.configureWipLimit = function(col, subCol, projectColumnId = null) {
             if (!ensureAuthenticatedOrToast(t('auth.operationChangeWip', 'WIP Limits zu ändern'))) return;
+            if (!wipLimitsAvailable) {
+                showToast(t('wip.loadFailed', 'WIP-Limits konnten nicht geladen werden.'), 'warning');
+                return;
+            }
             const projectColumn = projectColumnId
                 ? activeProjectBoard?.columns.find(column => column.id === projectColumnId)
                 : null;
@@ -5114,7 +5111,12 @@
             const displaySubColumn = projectColumn && !subCol
                 ? (document.documentElement.lang === 'en' ? 'All' : 'Gesamt')
                 : subCol;
-            wipTarget = { col, subCol, key, displayColumn, displaySubColumn };
+            wipTarget = {
+                col, subCol, key, displayColumn, displaySubColumn,
+                projectId: projectColumn ? activeProjectBoardId : null,
+                columnId: projectColumn ? projectColumn.id : col,
+                lane: projectColumn ? (subCol || 'All') : subCol
+            };
             const prompt = projectColumn && !subCol
                 ? (document.documentElement.lang === 'en'
                     ? 'Set the WIP limit for project column "{column}" (blank or 0 disables it):'
@@ -5141,30 +5143,35 @@
             event.preventDefault();
             if (!wipTarget || !ensureAuthenticatedOrToast(t('auth.operationChangeWip', 'WIP Limits zu ändern'))) return;
             const target = wipTarget;
-            const { col, subCol, key } = target;
+            const { subCol, key } = target;
             const num = wipInput.valueAsNumber;
             if (wipInput.value !== '' && (!Number.isInteger(num) || num < 0)) {
                 showToast(t('wip.invalid', 'Bitte eine positive ganze Zahl, 0 oder ein leeres Feld eingeben.'), 'warning');
                 return;
             }
-            if (wipInput.value === "" || num === 0) {
-                wipLimits[key] = null;
-            } else {
-                wipLimits[key] = num;
+            const limit = wipInput.value === "" || num === 0 ? null : num;
+            const submit = event.currentTarget.querySelector('button[type="submit"]');
+            const user = window.currentUser;
+            submit.disabled = true;
+            try {
+                await window.BoardWipLimitsAPI.updateLimit(target.projectId, target.columnId, target.lane, limit);
+                if (window.currentUser !== user) return;
+                ++wipLoadRevision;
+                wipLimits[key] = limit;
+                wipDialog.close();
+                renderBoard();
+            } catch (error) {
+                console.error('Could not save WIP limit:', error);
+                showToast(t('wip.saveFailed', 'WIP-Limit konnte nicht gespeichert werden.'), 'warning');
+                return;
+            } finally {
+                submit.disabled = false;
             }
-            wipDialog.close();
-            saveAllState();
-            const synced = await flushBoardConfigSync(false);
-            renderBoard();
-            if (!synced) {
-                showToast(t('wip.savedLocally', document.documentElement.lang === 'en'
-                    ? 'WIP limit saved locally, but could not be saved to the server.'
-                    : 'WIP Limit lokal gespeichert, konnte aber nicht auf dem Server gespeichert werden.'), 'warning');
-            } else if (wipLimits[key] === null) {
+            if (limit === null) {
                 showToast(t('wip.removed', 'WIP Limit für "{column} ({subcolumn})" wurde aufgehoben.', {
                     column: target.displayColumn,
                     subcolumn: target.displaySubColumn || subCol
-                }));
+                }), 'success');
             } else {
                 showToast(t('wip.changed', 'WIP Limit für "{column} ({subcolumn})" auf {limit} gesetzt.', {
                     column: target.displayColumn,
@@ -5415,6 +5422,10 @@
         // Form & Modal Handlers
         window.handleFormSubmit = async function(e) {
             e.preventDefault();
+            if (!taskTypesAvailable) {
+                showToast(t('types.loadFailed', 'Task-Typen konnten nicht geladen werden.'), 'warning');
+                return;
+            }
             const form = e.target;
             let taskId = form.querySelector('#modal-task-id').value;
             const taskData = {
@@ -6061,11 +6072,13 @@
         function updateConfiguredDropdowns() {
             const modalTypeSelect = document.getElementById('modal-type');
             const selectedModalVal = modalTypeSelect.value || "";
-            let modalHtml = ``;
+            modalTypeSelect.replaceChildren();
             Object.keys(workflowPaths).forEach(type => {
-                modalHtml += `<option value="${type}">${type}</option>`;
+                const option = document.createElement('option');
+                option.value = type;
+                option.textContent = type;
+                modalTypeSelect.append(option);
             });
-            modalTypeSelect.innerHTML = modalHtml;
             if (selectedModalVal && workflowPaths[selectedModalVal]) {
                 modalTypeSelect.value = selectedModalVal;
             }

@@ -15,6 +15,8 @@ builder.Services.AddSingleton<IAttachmentMalwareScanner, AttachmentMalwareScanne
 builder.Services.AddScoped<ITaskAttachmentService, TaskAttachmentService>();
 builder.Services.AddScoped<ITaskMoveService, TaskMoveService>();
 builder.Services.AddScoped<IProjectBoardService, ProjectBoardService>();
+builder.Services.AddScoped<IBoardWipLimitService, BoardWipLimitService>();
+builder.Services.AddScoped<ITaskTypeService, TaskTypeService>();
 builder.Services.AddScoped<IProjectHierarchyService, ProjectHierarchyService>();
 builder.Services.AddScoped<ITableExportService, TableExportService>();
 builder.Services.AddScoped<ITimeEntryService, TimeEntryService>();

@@ -203,30 +203,32 @@ function renderTranslations() {
     }
 }
 
-function defaultTaskTypes() {
-    return {
-        'Installation': { path: ['ToDo', 'InProgress', 'Done'], color: '#10b981' },
-        'Typicals creation': { path: ['ToDo', 'Analysis', 'InProgress', 'Done'], color: '#f97316' }
-    };
-}
-
-function loadTaskTypes() {
+function loadLocalTaskTypes() {
     const stored = localStorage.getItem('kanban_workflowPaths');
-    const parsed = stored === null ? defaultTaskTypes() : JSON.parse(stored);
+    const parsed = stored === null ? {} : JSON.parse(stored);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
         throw new Error(t('admin.invalidTaskTypes', 'Die gespeicherte Task-Typ-Konfiguration ist ungültig.'));
 
-    return Object.fromEntries(Object.entries(parsed).map(([name, config]) => [
+    return Object.entries(parsed).map(([name, config]) => ({
         name,
-        {
-            path: Array.isArray(config?.path) ? config.path : Array.isArray(config) ? config : ['ToDo', 'Done'],
-            color: typeof config?.color === 'string' ? config.color : '#64748b'
-        }
-    ]));
+        path: Array.isArray(config?.path) ? config.path : Array.isArray(config) ? config : ['ToDo', 'Done'],
+        color: typeof config?.color === 'string' ? config.color : '#64748b'
+    }));
 }
 
-function saveTaskTypes() {
-    localStorage.setItem('kanban_workflowPaths', JSON.stringify(taskTypes));
+async function loadTaskTypes() {
+    const types = await window.TaskTypeAPI.getTypes();
+    taskTypes = Object.fromEntries(types.map(type => [type.name, { path: type.path, color: type.color }]));
+}
+
+function showTaskTypeError(error) {
+    const messages = {
+        InUse: ['types.inUse', 'Dieser Typ wird noch von Tasks verwendet. Bitte zuerst die Tasks einem anderen Typ zuweisen.'],
+        LastType: ['types.oneRequired', 'Mindestens ein Task-Typ muss auf dem Board erhalten bleiben!'],
+        Duplicate: ['types.duplicateName', 'Typ-Name existiert bereits.']
+    };
+    const message = messages[error.code];
+    showStatus(message ? t(message[0], message[1]) : error.message, true);
 }
 
 async function requestTask(path, options = {}) {
@@ -344,19 +346,18 @@ function renderTaskTypes() {
     }
 }
 
-function updateTaskTypePath(type, workflow) {
-    const previousPath = taskTypes[type].path;
-    taskTypes[type].path = [...workflow.querySelectorAll('input[data-column]:checked')]
+async function updateTaskTypePath(type, workflow) {
+    const path = [...workflow.querySelectorAll('input[data-column]:checked')]
         .map(checkbox => checkbox.dataset.column);
     try {
-        saveTaskTypes();
+        await window.TaskTypeAPI.update(type, { name: type, color: taskTypes[type].color, path });
+        await loadTaskTypes();
         showStatus(t('admin.taskTypeSaved', 'Task-Typ gespeichert.'));
     } catch (error) {
         console.error('Task-Typ-Workflow konnte nicht gespeichert werden:', error);
-        taskTypes[type].path = previousPath;
-        showStatus(error.message, true);
-        renderTaskTypes();
+        showTaskTypeError(error);
     }
+    renderTaskTypes();
 }
 
 const legacySampleTags = {
@@ -558,46 +559,27 @@ async function renameTaskType(oldType, value, input) {
     }
 
     try {
-        const tasks = (await getAllTasks()).filter(task => task.taskType === oldType);
-        const oldConfig = taskTypes[oldType];
-        taskTypes[newType] = oldConfig;
-        saveTaskTypes();
-
-        const results = await Promise.allSettled(tasks.map(task =>
-            requestTask(`/${encodeURIComponent(task.id)}`, {
-                method: 'PUT',
-                body: JSON.stringify({ taskType: newType })
-            })
-        ));
-        const failed = results.some(result => result.status === 'rejected');
-        if (!failed) {
-            delete taskTypes[oldType];
-            saveTaskTypes();
-            saveTaskTypeFilters(oldType, newType);
-            showStatus(t('types.renamed', 'Task-Typ "{old}" wurde in "{new}" umbenannt.', { old: oldType, new: newType }));
-        } else {
-            showStatus(t('admin.partialTaskTypeRename', 'Einige Tasks konnten nicht umbenannt werden. Beide Typen bleiben erhalten.'), true);
-        }
-        renderTaskTypes();
+        await window.TaskTypeAPI.update(oldType, { name: newType, ...taskTypes[oldType] });
+        await loadTaskTypes();
+        saveTaskTypeFilters(oldType, newType);
+        showStatus(t('types.renamed', 'Task-Typ "{old}" wurde in "{new}" umbenannt.', { old: oldType, new: newType }));
     } catch (error) {
         console.error('Task-Typ konnte nicht umbenannt werden:', error);
-        showStatus(error.message, true);
-        taskTypes = loadTaskTypes();
-        renderTaskTypes();
+        showTaskTypeError(error);
     }
+    renderTaskTypes();
 }
 
-function updateTaskTypeColor(type, color) {
+async function updateTaskTypeColor(type, color) {
     try {
-        taskTypes[type].color = color;
-        saveTaskTypes();
+        await window.TaskTypeAPI.update(type, { name: type, path: taskTypes[type].path, color });
+        await loadTaskTypes();
         showStatus(t('admin.taskTypeSaved', 'Task-Typ gespeichert.'));
     } catch (error) {
         console.error('Task-Typ-Farbe konnte nicht gespeichert werden:', error);
-        showStatus(error.message, true);
-        taskTypes = loadTaskTypes();
-        renderTaskTypes();
+        showTaskTypeError(error);
     }
+    renderTaskTypes();
 }
 
 async function deleteTaskType(type) {
@@ -606,36 +588,19 @@ async function deleteTaskType(type) {
         return;
     }
     try {
-        const tasks = (await getAllTasks()).filter(task => task.taskType === type);
-        if (!window.confirm(t('admin.confirmDeleteTaskType', 'Task-Typ "{type}" und {count} zugehörige Tasks löschen?', {
-            type,
-            count: tasks.length
-        }))) return;
-        const results = await Promise.allSettled(tasks.map(task =>
-            requestTask(`/${encodeURIComponent(task.id)}`, { method: 'DELETE' })
-        ));
-        if (results.some(result => result.status === 'rejected')) {
-            showStatus(t('admin.partialTaskTypeDelete', 'Einige Tasks konnten nicht gelöscht werden. Der Task-Typ bleibt erhalten.'), true);
-            return;
-        }
-        const deletedConfig = taskTypes[type];
-        delete taskTypes[type];
-        try {
-            saveTaskTypes();
-        } catch (error) {
-            taskTypes[type] = deletedConfig;
-            throw error;
-        }
+        if (!window.confirm(t('types.deleteConfirmSafe', 'Nicht verwendeten Task-Typ "{type}" löschen?', { type }))) return;
+        await window.TaskTypeAPI.remove(type);
+        await loadTaskTypes();
         saveTaskTypeFilters(null, null, type);
         renderTaskTypes();
-        showStatus(t('admin.taskTypeDeleted', 'Task-Typ und zugehörige Tasks gelöscht.'));
+        showStatus(t('types.deleteSafe', 'Task-Typ gelöscht. Es wurden keine Tasks gelöscht.'));
     } catch (error) {
         console.error('Task-Typ konnte nicht gelöscht werden:', error);
-        showStatus(error.message, true);
+        showTaskTypeError(error);
     }
 }
 
-document.getElementById('task-type-form').addEventListener('submit', event => {
+document.getElementById('task-type-form').addEventListener('submit', async event => {
     event.preventDefault();
     const nameInput = document.getElementById('new-type-name');
     const name = nameInput.value.trim();
@@ -649,16 +614,28 @@ document.getElementById('task-type-form').addEventListener('submit', event => {
     if (document.getElementById('path-analysis').checked) path.push('Analysis');
     if (document.getElementById('path-inprogress').checked) path.push('InProgress');
     path.push('Done');
-    taskTypes[name] = { path, color: document.getElementById('new-type-color').value };
     try {
-        saveTaskTypes();
+        await window.TaskTypeAPI.create({ name, path, color: document.getElementById('new-type-color').value });
+        await loadTaskTypes();
         nameInput.value = '';
         renderTaskTypes();
         showStatus(t('admin.taskTypeSaved', 'Task-Typ gespeichert.'));
     } catch (error) {
         console.error('Task-Typ konnte nicht gespeichert werden:', error);
-        delete taskTypes[name];
-        showStatus(error.message, true);
+        showTaskTypeError(error);
+    }
+});
+
+document.getElementById('types-import').addEventListener('click', async () => {
+    if (!window.confirm(t('types.importConfirm', 'Lokale Typen aus diesem Browser importieren? Gleichnamige zentrale Farben und Workflows werden überschrieben. Andere Typen und Tasks bleiben erhalten.'))) return;
+    try {
+        await window.TaskTypeAPI.importTypes(loadLocalTaskTypes());
+        await loadTaskTypes();
+        renderTaskTypes();
+        showStatus(t('types.imported', 'Lokale Task-Typen wurden zentral importiert.'));
+    } catch (error) {
+        console.error('Lokale Task-Typen konnten nicht importiert werden:', error);
+        showTaskTypeError(error);
     }
 });
 
@@ -693,7 +670,9 @@ async function showView(view) {
             renderTranslations();
         } else if (view === 'types') {
             await request('users');
-            taskTypes = loadTaskTypes();
+            await loadTaskTypes();
+            document.getElementById('types-legacy-import').classList.toggle(
+                'hidden', localStorage.getItem('kanban_workflowPaths') === null);
             renderTaskTypes();
         } else if (view === 'tags') {
             await request('users');

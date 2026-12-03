@@ -28,6 +28,8 @@ namespace PrKanban.Data
         public DbSet<ProjectBoardColumn> ProjectBoardColumns { get; set; }
         public DbSet<ProjectBoardLead> ProjectBoardLeads { get; set; }
         public DbSet<ProjectBoardTaskPosition> ProjectBoardTaskPositions { get; set; }
+        public DbSet<BoardWipLimit> BoardWipLimits { get; set; }
+        public DbSet<TaskTypeDefinition> TaskTypeDefinitions { get; set; }
 
         /// <summary>
         /// DbSet for board configurations
@@ -131,6 +133,21 @@ namespace PrKanban.Data
                     .HasForeignKey<ProjectBoardTaskPosition>(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasOne(x => x.Column).WithMany().HasForeignKey(x => x.ProjectBoardColumnId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasIndex(x => new { x.ProjectBoardColumnId, x.SortOrder });
+            });
+            modelBuilder.Entity<BoardWipLimit>(entity =>
+            {
+                entity.HasKey(x => x.Key);
+                entity.Property(x => x.Key).HasMaxLength(800);
+                entity.HasOne<ProjectBoardColumn>().WithMany()
+                    .HasForeignKey(x => x.ProjectBoardColumnId).OnDelete(DeleteBehavior.Cascade);
+                entity.ToTable(t => t.HasCheckConstraint("CK_BoardWipLimits_Limit", "\"Limit\" IS NULL OR \"Limit\" > 0"));
+            });
+            modelBuilder.Entity<TaskTypeDefinition>(entity =>
+            {
+                entity.HasKey(x => x.Name);
+                entity.Property(x => x.Name).HasMaxLength(100);
+                entity.Property(x => x.Color).IsRequired().HasMaxLength(7);
+                entity.Property(x => x.PathJson).IsRequired();
             });
 
             modelBuilder.Entity<TranslationEntry>(entity =>

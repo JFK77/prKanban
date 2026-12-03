@@ -508,6 +508,54 @@ const BoardConfigAPI = {
   }
 };
 
+const BoardWipLimitsAPI = {
+  async getLimits() {
+    const response = await fetch(`${API_BASE}/board-wip-limits`, { credentials: 'include' });
+    if (!response.ok) throw new Error(`Could not load WIP limits (${response.status})`);
+    const data = await response.json();
+    if (!data || !data.limits || typeof data.limits !== 'object' || Array.isArray(data.limits) ||
+        Object.values(data.limits).some(value => value !== null && (!Number.isInteger(value) || value <= 0)))
+      throw new Error('Invalid WIP limits response');
+    return data.limits;
+  },
+
+  async updateLimit(projectId, columnId, lane, limit) {
+    const response = await fetch(`${API_BASE}/board-wip-limits`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ projectId, columnId, lane, limit })
+    });
+    if (!response.ok) throw new Error(`Could not save WIP limit (${response.status})`);
+  }
+};
+
+const TaskTypeAPI = {
+  async request(path = '', options = {}) {
+    const response = await fetch(`${API_BASE}/task-types${path}`, {
+      credentials: 'include',
+      ...options,
+      headers: options.body ? { 'Content-Type': 'application/json' } : {}
+    });
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') || '';
+      const details = contentType.includes('json') ? await response.json() : null;
+      const error = new Error(details?.detail || details?.title || `Task type request failed (${response.status})`);
+      error.code = details?.code;
+      throw error;
+    }
+    if (options.method && options.method !== 'GET') return;
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error('Invalid task types response');
+    return data;
+  },
+  getTypes() { return this.request(); },
+  create(type) { return this.request('', { method: 'POST', body: JSON.stringify(type) }); },
+  update(name, type) { return this.request(`?name=${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(type) }); },
+  remove(name) { return this.request(`?name=${encodeURIComponent(name)}`, { method: 'DELETE' }); },
+  importTypes(types) { return this.request('/import', { method: 'POST', body: JSON.stringify({ types }) }); }
+};
+
 /**
  * Export APIs for use in main application
  */
@@ -517,8 +565,10 @@ if (typeof window !== 'undefined') {
   window.TaskAPI = TaskAPI;
   window.ProjectBoardAPI = ProjectBoardAPI;
   window.BoardConfigAPI = BoardConfigAPI;
+  window.BoardWipLimitsAPI = BoardWipLimitsAPI;
+  window.TaskTypeAPI = TaskTypeAPI;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { AuthAPI, TaskAPI, ProjectBoardAPI, BoardConfigAPI };
+  module.exports = { AuthAPI, TaskAPI, ProjectBoardAPI, BoardConfigAPI, BoardWipLimitsAPI, TaskTypeAPI };
 }
