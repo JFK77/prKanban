@@ -1,4 +1,5 @@
 @baseUrl = http://localhost:5000/api/v1
+@csrfToken = replace-with-requestToken
 @projectId = replace-with-project-id
 @columnId = replace-with-column-id
 @taskId = replace-with-task-id
@@ -8,6 +9,7 @@ GET {{baseUrl}}/project-boards/{{projectId}}
 
 ### Create a project-specific column mapped to a master category
 POST {{baseUrl}}/project-boards/{{projectId}}/columns
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -18,6 +20,7 @@ Content-Type: application/json
 
 ### Rename or remap an empty column
 PUT {{baseUrl}}/project-boards/{{projectId}}/columns/{{columnId}}
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -28,6 +31,7 @@ Content-Type: application/json
 
 ### Reorder all project columns
 PUT {{baseUrl}}/project-boards/{{projectId}}/columns/order
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -36,6 +40,7 @@ Content-Type: application/json
 
 ### Assign project board leads (administrator only)
 PUT {{baseUrl}}/project-boards/{{projectId}}/leads
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -44,6 +49,7 @@ Content-Type: application/json
 
 ### Move a task to a project-specific column
 PUT {{baseUrl}}/project-boards/{{projectId}}/tasks/{{taskId}}/position
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -53,6 +59,7 @@ Content-Type: application/json
 
 ### Delete an empty project column that is not the last mapping for its master category
 DELETE {{baseUrl}}/project-boards/{{projectId}}/columns/{{columnId}}
+X-CSRF-TOKEN: {{csrfToken}}
 
 ### Error path: project board not found
 GET {{baseUrl}}/project-boards/does-not-exist

@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.HttpOverrides;
+using System.Net;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using PrKanban.Data;
@@ -7,7 +10,25 @@ using PrKanban.Services;
 using PrKanban.Controllers;
 
 var builder = WebApplication.CreateBuilder(args);
+var configuredProxies = builder.Configuration.GetSection("ReverseProxy:TrustedProxies").Get<string[]>() ?? [];
+var trustedProxies = configuredProxies.Select(value =>
+    IPAddress.TryParse(value, out var address)
+        ? address
+        : throw new InvalidOperationException($"Invalid trusted proxy IP address: {value}")).ToArray();
+if (trustedProxies.Length > 0)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+        foreach (var address in trustedProxies)
+            options.KnownProxies.Add(address);
+    });
+}
 builder.Services.AddSingleton<IDatabaseInformationService, DatabaseInformationService>();
+builder.Services.AddScoped<IDatabaseBackupService, SqliteDatabaseBackupService>();
 builder.Services.AddScoped<IAdminUserService, AdminUserService>();
 builder.Services.AddScoped<ITranslationService, TranslationService>();
 builder.Services.AddScoped<IUserLanguageService, UserLanguageService>();
@@ -18,6 +39,7 @@ builder.Services.AddScoped<ITaskMoveService, TaskMoveService>();
 builder.Services.AddScoped<IProjectBoardService, ProjectBoardService>();
 builder.Services.AddScoped<IBoardWipLimitService, BoardWipLimitService>();
 builder.Services.AddScoped<ITaskTypeService, TaskTypeService>();
+builder.Services.AddScoped<ITagConfigurationService, TagConfigurationService>();
 builder.Services.AddScoped<IProjectHierarchyService, ProjectHierarchyService>();
 builder.Services.AddScoped<ITableExportService, TableExportService>();
 builder.Services.AddScoped<ITimeEntryService, TimeEntryService>();
@@ -26,7 +48,8 @@ builder.Services.AddScoped<ITimeEntryService, TimeEntryService>();
 builder.Services.AddDbContext<PrKanbanContext>(options =>
 {
     var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
-    options.UseSqlite(connectionString);
+    options.UseSqlite(connectionString)
+        .AddInterceptors(new SqliteConnectionInterceptor());
 });
 
 // 2. Add ASP.NET Core Identity
@@ -116,8 +139,17 @@ builder.Services.AddCors(options =>
 
 // 5. Add Controllers
 builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-CSRF-TOKEN";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+});
 
 // 6. Add Swagger for API docs
+builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
@@ -168,9 +200,24 @@ catch (Exception ex)
 }
 
 // Middleware
+if (trustedProxies.Length > 0)
+    app.UseForwardedHeaders();
+
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
+        context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+        return System.Threading.Tasks.Task.CompletedTask;
+    });
+    await next();
+});
+
 if (!app.Environment.IsDevelopment())
 {
-    app.UseExceptionHandler("/error");
+    app.UseExceptionHandler();
     app.UseHsts();
 }
 
@@ -183,7 +230,8 @@ app.UseStaticFiles(staticFileOptions);
 // Fallback to index.html for SPA routing
 app.MapFallbackToFile("index.html");
 
-app.UseCors("Development");
+if (app.Environment.IsDevelopment())
+    app.UseCors("Development");
 app.UseRouting();
 
 app.UseAuthentication();
@@ -199,10 +247,45 @@ app.Use(async (context, next) =>
             await context.RequestServices.GetRequiredService<SignInManager<ApplicationUser>>().SignOutAsync();
             context.User = new ClaimsPrincipal(new ClaimsIdentity());
         }
+        else
+        {
+            var roles = await users.GetRolesAsync(user);
+            foreach (var identity in context.User.Identities)
+            {
+                foreach (var claim in identity.FindAll(identity.RoleClaimType).ToArray())
+                    identity.RemoveClaim(claim);
+            }
+            var authenticatedIdentity = context.User.Identities.First(identity => identity.IsAuthenticated);
+            foreach (var role in roles)
+                authenticatedIdentity.AddClaim(new Claim(authenticatedIdentity.RoleClaimType, role));
+        }
     }
     await next();
 });
 app.UseAuthorization();
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api")
+        && !HttpMethods.IsGet(context.Request.Method)
+        && !HttpMethods.IsHead(context.Request.Method)
+        && !HttpMethods.IsOptions(context.Request.Method))
+    {
+        var antiforgery = context.RequestServices.GetRequiredService<IAntiforgery>();
+        try
+        {
+            if (string.IsNullOrEmpty(context.Request.Headers["X-CSRF-TOKEN"]))
+                throw new AntiforgeryValidationException("Missing antiforgery header.");
+            await antiforgery.ValidateRequestAsync(context);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            await Results.Problem(statusCode: StatusCodes.Status400BadRequest,
+                title: "Invalid or missing antiforgery token.").ExecuteAsync(context);
+            return;
+        }
+    }
+    await next();
+});
 
 // Map controllers
 app.MapControllers();

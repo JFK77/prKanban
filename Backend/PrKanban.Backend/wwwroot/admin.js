@@ -11,6 +11,12 @@ let users = [];
 let translations = [];
 let taskTypes = {};
 let tagsConfig = {};
+let sharedTags = [];
+let legacyTagSources = [];
+let legacyTagSourcesError = null;
+let legacyTagImportPending = false;
+let legacyTagImportNeedsReload = false;
+const legacyTagSelections = new Map();
 const translationDrafts = new Map();
 const pendingTranslations = new Set();
 let panelOpener = null;
@@ -19,7 +25,7 @@ let activeView = 'users';
 class FeatureUnavailableError extends Error {}
 
 async function request(path, options = {}) {
-    const response = await fetch(`/api/v1/admin/${path}`, {
+    const response = await window.apiFetch(`/api/v1/admin/${path}`, {
         credentials: 'same-origin',
         ...options,
         headers: options.body ? { 'Content-Type': 'application/json' } : {}
@@ -231,41 +237,6 @@ function showTaskTypeError(error) {
     showStatus(message ? t(message[0], message[1]) : error.message, true);
 }
 
-async function requestTask(path, options = {}) {
-    const response = await fetch(`/api/v1/tasks${path}`, {
-        credentials: 'same-origin',
-        ...options,
-        headers: options.body ? { 'Content-Type': 'application/json' } : {}
-    });
-    if (response.redirected || response.status === 401)
-        throw new Error(t('admin.signInRequired', 'Bitte als Administrator anmelden.'));
-    if (!response.ok) {
-        const contentType = response.headers.get('content-type') || '';
-        const error = contentType.includes('json') ? await response.json() : null;
-        throw new Error(error?.detail || error?.title || error?.error?.message ||
-            t('admin.requestFailed', 'Anfrage fehlgeschlagen (HTTP {status}).', { status: response.status }));
-    }
-    if (response.status === 204) return null;
-    return response.json();
-}
-
-async function getAllTasks() {
-    const tasks = [];
-    const pageSize = 100;
-    let skip = 0;
-    while (true) {
-        const response = await requestTask(`?skip=${skip}&take=${pageSize}`);
-        const pageTasks = response?.data?.tasks || response?.tasks;
-        if (!Array.isArray(pageTasks))
-            throw new Error(t('admin.invalidTasksResponse', 'Die Task-Liste konnte nicht gelesen werden.'));
-        tasks.push(...pageTasks);
-        const total = response?.data?.pagination?.total ?? response?.pagination?.total;
-        if (pageTasks.length < pageSize || (Number.isFinite(total) && tasks.length >= total)) break;
-        skip += pageTasks.length;
-    }
-    return tasks;
-}
-
 function saveTaskTypeFilters(renameFrom = null, renameTo = null, remove = null) {
     const stored = localStorage.getItem('kanban_selectedFilterTypes');
     if (stored === null) return;
@@ -360,44 +331,299 @@ async function updateTaskTypePath(type, workflow) {
     renderTaskTypes();
 }
 
-const legacySampleTags = {
-    'Prio A': '#ef4444',
-    Database: '#3b82f6',
-    Konzept: '#a855f7',
-    Hardware: '#f97316',
-    Network: '#06b6d4',
-    Freigabe: '#10b981',
-    Review: '#eab308',
-    Doku: '#64748b'
-};
-
-function loadTags() {
+function loadLocalTags() {
     const stored = localStorage.getItem('kanban_tagsConfig');
     const parsed = stored === null ? {} : JSON.parse(stored);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
         throw new Error(t('admin.invalidTags', 'Die gespeicherte Tag-Konfiguration ist ungültig.'));
-    const entries = Object.entries(parsed);
-    const isLegacyDefaults = entries.length === Object.keys(legacySampleTags).length &&
-        entries.every(([name, color]) => legacySampleTags[name] === color);
-    if (isLegacyDefaults) return {};
-    return Object.fromEntries(entries.map(([name, color]) => [name, typeof color === 'string' ? color : '#64748b']));
+    return Object.entries(parsed).map(([name, color]) => ({ name, color, sortOrder: 0 }));
 }
 
-function saveTags() {
-    localStorage.setItem('kanban_tagsConfig', JSON.stringify(tagsConfig));
+async function loadTags() {
+    sharedTags = await window.TagAPI.getTags();
+    tagsConfig = Object.fromEntries(sharedTags.map(tag => [tag.name, tag.color]));
 }
 
-function saveTagFilters(renameFrom = null, renameTo = null, remove = null, preserveOld = false) {
-    const stored = localStorage.getItem('kanban_selectedFilterTags');
-    if (stored === null) return;
-    const selected = JSON.parse(stored);
-    if (!Array.isArray(selected))
-        throw new Error(t('admin.invalidTags', 'Die gespeicherte Tag-Konfiguration ist ungültig.'));
-    const updated = selected
-        .filter(tag => tag !== remove)
-        .map(tag => tag === renameFrom ? renameTo : tag);
-    if (preserveOld && selected.includes(renameFrom)) updated.push(renameFrom);
-    localStorage.setItem('kanban_selectedFilterTags', JSON.stringify([...new Set(updated)]));
+function showTagError(error) {
+    const names = Array.isArray(error.conflictingNames) ? error.conflictingNames.join(', ') : '';
+    const messages = {
+        InUse: t('tags.inUse', 'Dieser Tag wird noch in Tasks verwendet. Bitte zuerst die Zuweisungen entfernen.'),
+        Duplicate: t('tags.duplicateName', 'Tag-Name existiert bereits.'),
+        ImportConflict: t('tags.importConflict', 'Konflikte mit gemeinsamen Tags: {names}', {
+            names
+        })
+    };
+    showStatus(messages[error.code] || error.message, true);
+}
+
+function renderLocalTagPreview() {
+    const container = document.getElementById('tags-legacy-import');
+    const list = document.getElementById('tags-legacy-preview');
+    const button = document.getElementById('tags-import');
+    list.replaceChildren();
+    container.classList.toggle('hidden', localStorage.getItem('kanban_tagsConfig') === null);
+    if (container.classList.contains('hidden')) return;
+    try {
+        const local = loadLocalTags();
+        button.disabled = local.length === 0 || legacyTagImportNeedsReload;
+        for (const tag of local) {
+            const shared = sharedTags.find(item => item.name === tag.name);
+            const conflict = shared && (shared.color !== tag.color || shared.sortOrder !== tag.sortOrder);
+            const state = !shared ? t('tags.previewNew', 'neu') :
+                conflict ? t('tags.previewConflict', 'Konflikt') : t('tags.previewSame', 'identisch');
+            const item = document.createElement('li');
+            const sharedDetail = conflict
+                ? ` (${t('tags.previewShared', 'zentral: {color}, Reihenfolge {order}', { color: shared.color, order: shared.sortOrder })})`
+                : '';
+            item.textContent = `${tag.name}: ${String(tag.color)} — ${state}${sharedDetail}`;
+            list.append(item);
+        }
+    } catch (error) {
+        button.disabled = true;
+        const item = document.createElement('li');
+        item.textContent = error.message;
+        list.append(item);
+    }
+}
+
+function renderDatabaseTagSources() {
+    const list = document.getElementById('tags-database-sources');
+    list.replaceChildren();
+    const error = document.getElementById('tags-database-error');
+    error.textContent = legacyTagSourcesError || '';
+    error.hidden = !legacyTagSourcesError;
+    const reloadRequired = document.getElementById('tags-database-reload-required');
+    reloadRequired.textContent = legacyTagImportNeedsReload
+        ? t('tags.databaseReloadRequired', 'Der Import war erfolgreich, aber die gemeinsame Tag-Liste ist möglicherweise veraltet. Bitte Seite neu laden; weitere Importe sind bis dahin gesperrt.')
+        : '';
+    reloadRequired.hidden = !legacyTagImportNeedsReload;
+    document.getElementById('tags-database-empty').classList.toggle(
+        'hidden', legacyTagSourcesError !== null || legacyTagSources.length !== 0);
+    for (const source of legacyTagSources) {
+        const card = document.createElement('article');
+        card.className = 'rounded-lg border border-slate-200 bg-white p-3';
+        card.dataset.legacySourceId = source.configId;
+        const heading = document.createElement('h3');
+        heading.className = 'break-all font-semibold';
+        heading.textContent = `${t('tags.databaseConfig', 'Konfiguration')} ${source.configId}, ${t('tags.databaseUser', 'Benutzer')} ${source.userId}`;
+        const value = document.createElement('pre');
+        value.className = 'mt-2 overflow-auto whitespace-pre-wrap break-all text-xs';
+        value.textContent = source.tagsConfigJson;
+        const rawDetails = document.createElement('details');
+        rawDetails.className = 'mt-2';
+        const rawSummary = document.createElement('summary');
+        rawSummary.className = 'cursor-pointer text-xs text-slate-600';
+        rawSummary.textContent = t('tags.databaseShowOriginal', 'Originaldaten anzeigen');
+        rawDetails.append(rawSummary, value);
+        card.append(heading, rawDetails);
+
+        const preview = document.createElement('div');
+        preview.className = 'mt-3';
+        const parsed = parseLegacyTagDefinitions(source.tagsConfigJson);
+        if (parsed.error) {
+            const invalid = document.createElement('p');
+            invalid.role = 'alert';
+            invalid.className = 'text-red-700';
+            invalid.textContent = t(parsed.error.key, parsed.error.fallback);
+            preview.append(invalid);
+            card.append(preview);
+            list.append(card);
+            continue;
+        }
+
+        if (!parsed.configurations.length) {
+            const empty = document.createElement('p');
+            empty.className = 'text-slate-600';
+            empty.textContent = t('tags.databaseNoDefinitions', 'Diese Quelle enthält keine importierbaren Tag-Definitionen.');
+            preview.append(empty);
+            card.append(preview);
+            list.append(card);
+            continue;
+        }
+
+        const previewHeading = document.createElement('p');
+        previewHeading.className = 'font-semibold';
+        previewHeading.textContent = t('tags.databasePreview', 'Vorschau: {count} Definitionen', {
+            count: parsed.configurations.length
+        });
+        preview.append(previewHeading);
+        const rows = document.createElement('ul');
+        rows.className = 'mt-2 space-y-1';
+        const selected = legacyTagSelections.get(source.configId) || new Set();
+        legacyTagSelections.set(source.configId, selected);
+        const conflicts = [];
+        for (const configuration of parsed.configurations) {
+            const existing = sharedTags.find(tag => tag.name === configuration.name);
+            const conflict = existing &&
+                (existing.color !== configuration.color || existing.sortOrder !== configuration.sortOrder);
+            if (conflict) conflicts.push(configuration.name);
+            const row = document.createElement('li');
+            row.className = 'flex flex-wrap items-center gap-x-2 gap-y-1';
+            const label = document.createElement('label');
+            label.className = 'flex min-w-0 items-center gap-2';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = selected.has(configuration.name);
+            checkbox.dataset.legacyTagName = configuration.name;
+            checkbox.className = 'accent-blue-600';
+            const swatch = document.createElement('span');
+            swatch.className = 'inline-block h-4 w-4 rounded border border-slate-300';
+            swatch.style.backgroundColor = configuration.color;
+            swatch.setAttribute('aria-hidden', 'true');
+            const name = document.createElement('span');
+            name.className = 'break-all';
+            name.textContent = `${configuration.name}: ${configuration.color}`;
+            label.append(checkbox, swatch, name);
+            const state = document.createElement('span');
+            state.className = conflict ? 'text-red-700' : existing ? 'text-slate-600' : 'text-green-700';
+            state.textContent = conflict
+                ? `${t('tags.databaseConflict', 'Konflikt mit gemeinsamem Tag')}: ${t(
+                    'tags.databaseConflictDetail', 'Zentral: {color}, Reihenfolge {order}', {
+                        color: existing.color,
+                        order: existing.sortOrder
+                    })}`
+                : existing
+                    ? t('tags.databaseAlreadyShared', 'Bereits gemeinsam vorhanden')
+                    : t('tags.databaseNew', 'Neu');
+            checkbox.addEventListener('change', () => {
+                if (checkbox.checked) selected.add(configuration.name);
+                else selected.delete(configuration.name);
+                updateImportButton();
+            });
+            row.append(label, state);
+            rows.append(row);
+        }
+        preview.append(rows);
+        const conflictList = document.createElement('p');
+        conflictList.className = 'mt-2 text-red-700';
+        conflictList.textContent = conflicts.length
+            ? t('tags.databaseConflictPreview', 'Konflikte mit gemeinsamen Tags: {names}', {
+                names: conflicts.join(', ')
+            })
+            : '';
+        preview.append(conflictList);
+        const importButton = document.createElement('button');
+        importButton.type = 'button';
+        importButton.dataset.legacyImport = '';
+        importButton.className = 'mt-3 rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50';
+        importButton.textContent = t('tags.databaseImport', 'Ausgewählte Definitionen importieren');
+        const updateImportButton = () => {
+            const selectedConflicts = parsed.configurations
+                .filter(item => selected.has(item.name) && conflicts.includes(item.name))
+                .map(item => item.name);
+            importButton.disabled = legacyTagImportPending || legacyTagImportNeedsReload ||
+                selected.size === 0 || selectedConflicts.length > 0;
+            conflictList.textContent = selectedConflicts.length
+                ? t('tags.databaseConflicts', 'Ausgewählte Konflikte müssen abgewählt werden: {names}', {
+                    names: selectedConflicts.join(', ')
+                })
+                : conflicts.length
+                    ? t('tags.databaseConflictPreview', 'Konflikte mit gemeinsamen Tags: {names}', {
+                        names: conflicts.join(', ')
+                    })
+                    : '';
+        };
+        updateImportButton();
+        importButton.addEventListener('click', async () => {
+            if (legacyTagImportPending || legacyTagImportNeedsReload) return;
+            const configurations = parsed.configurations.filter(item => selected.has(item.name));
+            if (!configurations.length || conflicts.some(name => selected.has(name))) return;
+            if (!window.confirm(t('tags.databaseConfirmImport',
+                'Die ausgewählten Definitionen ({names}) aus Konfiguration {configId} importieren? Originalquelle und Task-Tags bleiben unverändert.',
+                { configId: source.configId, names: configurations.map(item => item.name).join(', ') }))) return;
+            legacyTagImportPending = true;
+            document.querySelectorAll('[data-legacy-import]').forEach(button => { button.disabled = true; });
+            try {
+                await window.TagAPI.importTags(configurations);
+            } catch (error) {
+                legacyTagImportPending = false;
+                console.error('Historische Tag-Definitionen konnten nicht importiert werden:', error);
+                renderDatabaseTagSources();
+                showTagError(error);
+                return;
+            }
+
+            legacyTagImportPending = false;
+            legacyTagImportNeedsReload = true;
+            legacyTagSelections.set(source.configId, new Set());
+            try {
+                await loadTags();
+            } catch (error) {
+                console.error('Import war erfolgreich, aber gemeinsame Tags konnten nicht aktualisiert werden:', error);
+                renderLocalTagPreview();
+                renderDatabaseTagSources();
+                showStatus(t('tags.databaseImportRefreshFailed',
+                    'Import erfolgreich, aber die gemeinsame Tag-Liste konnte nicht aktualisiert werden. Bitte Seite neu laden; weitere Importe sind bis dahin gesperrt.'), true);
+                return;
+            }
+
+            legacyTagImportNeedsReload = false;
+            renderTags();
+            renderLocalTagPreview();
+            renderDatabaseTagSources();
+            showStatus(t('tags.databaseImportSuccess',
+                'Import abgeschlossen. Die gemeinsame Tag-Liste wurde aktualisiert; Originalquelle und Task-Tags blieben unverändert.'));
+        });
+        preview.append(importButton);
+        card.append(preview);
+        list.append(card);
+    }
+}
+
+function parseLegacyTagDefinitions(json) {
+    let value;
+    try {
+        value = JSON.parse(json);
+    } catch {
+        return { error: { key: 'tags.databaseInvalidJson', fallback: 'Ungültiges JSON; Import verweigert.' } };
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return { error: { key: 'tags.databaseUnsupported', fallback: 'Unbekannte Struktur; erwartet wird ein JSON-Objekt {Tagname: Farbe}. Import verweigert.' } };
+    }
+    if (hasDuplicateLegacyTagNames(json)) {
+        return { error: { key: 'tags.databaseDuplicateDefinitions', fallback: 'Doppelte Tag-Namen; Import verweigert.' } };
+    }
+    const entries = Object.entries(value);
+    if (entries.length > 500 || entries.some(([name, color]) =>
+        !name.trim() || name.length > 100 || name !== name.trim() ||
+        /[\p{Cc}]/u.test(name) || typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color))) {
+        return { error: { key: 'tags.databaseInvalidDefinitions', fallback: 'Ungültige Tag-Namen, Farben oder zu viele Definitionen; Import verweigert.' } };
+    }
+    return {
+        configurations: entries.map(([name, color]) => ({ name, color, sortOrder: 0 }))
+    };
+}
+
+function hasDuplicateLegacyTagNames(json) {
+    const names = new Set();
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let stringStart = -1;
+    for (let index = 0; index < json.length; index++) {
+        const character = json[index];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (character === '\\') escaped = true;
+            else if (character === '"') {
+                inString = false;
+                if (depth !== 1) continue;
+                let next = index + 1;
+                while (/\s/.test(json[next] || '')) next++;
+                if (json[next] !== ':') continue;
+                const name = JSON.parse(json.slice(stringStart, index + 1));
+                if (names.has(name)) return true;
+                names.add(name);
+            }
+            continue;
+        }
+        if (character === '"') {
+            inString = true;
+            stringStart = index;
+        } else if (character === '{') depth++;
+        else if (character === '}') depth--;
+    }
+    return false;
 }
 
 function renderTags() {
@@ -441,17 +667,18 @@ function renderTags() {
     }
 }
 
-function updateTagColor(tag, color) {
+async function updateTagColor(tag, color) {
     try {
-        tagsConfig[tag] = color;
-        saveTags();
+        const existing = sharedTags.find(item => item.name === tag);
+        await window.TagAPI.update(tag, { ...existing, color });
+        await loadTags();
         showStatus(t('admin.tagSaved', 'Tag gespeichert.'));
     } catch (error) {
         console.error('Tag-Farbe konnte nicht gespeichert werden:', error);
-        showStatus(error.message, true);
-        tagsConfig = loadTags();
-        renderTags();
+        showTagError(error);
     }
+    renderTags();
+    renderLocalTagPreview();
 }
 
 async function renameTag(oldTag, value, input) {
@@ -467,64 +694,33 @@ async function renameTag(oldTag, value, input) {
     }
 
     try {
-        const tasks = (await getAllTasks()).filter(task => Array.isArray(task.tags) && task.tags.includes(oldTag));
-        tagsConfig[newTag] = tagsConfig[oldTag] || '#475569';
-        saveTags();
-        const results = await Promise.allSettled(tasks.map(task =>
-            requestTask(`/${encodeURIComponent(task.id)}`, {
-                method: 'PUT',
-                body: JSON.stringify({ tags: [...new Set(task.tags.map(tag => tag === oldTag ? newTag : tag))] })
-            })
-        ));
-        if (results.some(result => result.status === 'rejected')) {
-            saveTagFilters(oldTag, newTag, null, true);
-            showStatus(t('admin.partialTagRename', 'Einige Tasks konnten nicht aktualisiert werden. Beide Tags bleiben erhalten.'), true);
-        } else {
-            delete tagsConfig[oldTag];
-            saveTags();
-            saveTagFilters(oldTag, newTag);
-            showStatus(t('tags.renamed', 'Tag "{old}" wurde in "{new}" umbenannt.', { old: oldTag, new: newTag }));
-        }
-        renderTags();
+        const existing = sharedTags.find(item => item.name === oldTag);
+        await window.TagAPI.update(oldTag, { ...existing, name: newTag });
+        await loadTags();
+        showStatus(t('tags.renamed', 'Tag "{old}" wurde in "{new}" umbenannt.', { old: oldTag, new: newTag }));
     } catch (error) {
         console.error('Tag konnte nicht umbenannt werden:', error);
-        showStatus(error.message, true);
-        tagsConfig = loadTags();
-        renderTags();
+        showTagError(error);
     }
+    renderTags();
+    renderLocalTagPreview();
 }
 
 async function deleteTag(tag) {
+    if (!window.confirm(t('tags.deleteUnusedConfirm', 'Nicht verwendeten Tag "{tag}" löschen?', { tag }))) return;
     try {
-        const tasks = (await getAllTasks()).filter(task => Array.isArray(task.tags) && task.tags.includes(tag));
-        const results = await Promise.allSettled(tasks.map(task =>
-            requestTask(`/${encodeURIComponent(task.id)}`, {
-                method: 'PUT',
-                body: JSON.stringify({ tags: task.tags.filter(value => value !== tag) })
-            })
-        ));
-        if (results.some(result => result.status === 'rejected')) {
-            showStatus(t('admin.partialTagDelete', 'Einige Tasks konnten nicht aktualisiert werden. Der Tag bleibt erhalten.'), true);
-            return;
-        }
-        const deletedColor = tagsConfig[tag];
-        delete tagsConfig[tag];
-        try {
-            saveTags();
-        } catch (error) {
-            tagsConfig[tag] = deletedColor;
-            throw error;
-        }
-        saveTagFilters(null, null, tag);
+        await window.TagAPI.remove(tag);
+        await loadTags();
         renderTags();
-        showStatus(t('admin.tagDeleted', 'Tag und Task-Zuweisungen gelöscht.'));
+        renderLocalTagPreview();
+        showStatus(t('tags.deletedUnused', 'Tag gelöscht. Task-Zuweisungen bleiben unverändert.'));
     } catch (error) {
         console.error('Tag konnte nicht gelöscht werden:', error);
-        showStatus(error.message, true);
+        showTagError(error);
     }
 }
 
-document.getElementById('tag-form').addEventListener('submit', event => {
+document.getElementById('tag-form').addEventListener('submit', async event => {
     event.preventDefault();
     const nameInput = document.getElementById('new-tag-name');
     const name = nameInput.value.trim();
@@ -533,16 +729,31 @@ document.getElementById('tag-form').addEventListener('submit', event => {
         showStatus(t('tags.duplicateName', 'Tag-Name existiert bereits.'), true);
         return;
     }
-    tagsConfig[name] = document.getElementById('new-tag-color').value;
     try {
-        saveTags();
+        await window.TagAPI.create({ name, color: document.getElementById('new-tag-color').value, sortOrder: 0 });
+        await loadTags();
         nameInput.value = '';
         renderTags();
+        renderLocalTagPreview();
         showStatus(t('admin.tagSaved', 'Tag gespeichert.'));
     } catch (error) {
         console.error('Tag konnte nicht gespeichert werden:', error);
-        delete tagsConfig[name];
-        showStatus(error.message, true);
+        showTagError(error);
+    }
+});
+
+document.getElementById('tags-import').addEventListener('click', async () => {
+    if (legacyTagImportNeedsReload) return;
+    if (!window.confirm(t('tags.importConfirm', 'Lokale Tags aus diesem Browser importieren? Konflikte verhindern den gesamten Import; lokale Daten bleiben erhalten.'))) return;
+    try {
+        await window.TagAPI.importTags(loadLocalTags());
+        await loadTags();
+        renderTags();
+        renderLocalTagPreview();
+        showStatus(t('tags.imported', 'Lokale Tags wurden importiert; die lokalen Daten bleiben erhalten.'));
+    } catch (error) {
+        console.error('Lokale Tags konnten nicht importiert werden:', error);
+        showTagError(error);
     }
 });
 
@@ -676,8 +887,18 @@ async function showView(view) {
             renderTaskTypes();
         } else if (view === 'tags') {
             await request('users');
-            tagsConfig = loadTags();
+            await loadTags();
+            try {
+                legacyTagSources = await window.TagAPI.getLegacySources();
+                legacyTagSourcesError = null;
+            } catch (error) {
+                console.error('Historische Tag-Konfigurationen konnten nicht geladen werden:', error);
+                legacyTagSources = [];
+                legacyTagSourcesError = error.message || t('admin.requestFailed', 'Anfrage fehlgeschlagen (HTTP {status}).', { status: '?' });
+            }
             renderTags();
+            renderLocalTagPreview();
+            renderDatabaseTagSources();
         } else {
             const database = await request('database');
             document.getElementById('provider').textContent = database.provider;
@@ -747,7 +968,11 @@ document.getElementById('user-search').addEventListener('input', renderUsers);
 document.getElementById('translation-search').addEventListener('input', renderTranslations);
 window.addEventListener('languagechange', () => {
     if (activeView === 'types') renderTaskTypes();
-    if (activeView === 'tags') renderTags();
+    if (activeView === 'tags') {
+        renderTags();
+        renderLocalTagPreview();
+        renderDatabaseTagSources();
+    }
 });
 window.addEventListener('beforeunload', event => {
     if (translationDrafts.size) {

@@ -2,15 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { parseHoursInput, formatHoursValue, parseTableHoursInput } from '../wwwroot/hours.mjs';
 
-const html = await readFile(new URL('../wwwroot/index.html', import.meta.url), 'utf8');
+const html = await readFile(new URL('../wwwroot/board.js', import.meta.url), 'utf8');
 const start = html.indexOf('            let editingCell = null;');
 const end = html.indexOf('            const table = document.createElement', start);
 assert.ok(start >= 0 && end > start);
-const hoursStart = html.indexOf('        function parseHoursInput(text)');
-const hoursEnd = html.indexOf('        // Shared with hierarchy.js', hoursStart);
-assert.ok(hoursStart >= 0 && hoursEnd > hoursStart);
-const code = html.slice(hoursStart, hoursEnd) + html.slice(start, end) +
+const code = html.slice(start, end) +
     '\nwindow.startEdit = startEdit;';
 
 function harness(overrides = {}) {
@@ -40,7 +38,8 @@ function harness(overrides = {}) {
     const cell = new Element();
     cell.append(new Element());
     runInNewContext(code, {
-        window, document: { createElement: () => new Element(), documentElement: { lang: 'en' }, getElementById: () => panel },
+        window, parseHoursInput, formatHoursValue, parseTableHoursInput,
+        document: { createElement: () => new Element(), documentElement: { lang: 'en' }, getElementById: () => panel },
         tableBulkBusy: false, tableInlineBusy: false, tableInlineDraft: null, taskDataStatus: 'ready',
         isProject: false, boardColumns: ['ToDo', 'Done'], getColLabel: value => value,
         validateWorkflowMove: () => true,

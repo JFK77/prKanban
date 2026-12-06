@@ -113,6 +113,7 @@ function setup(customerId, projectId = '', options = {}) {
         } else throw new Error(`Unexpected request: ${path}`);
         return { ok: true, json: async () => body };
     };
+    window.apiFetch = fetch;
     runInNewContext(source, { window, document, fetch, console, Map, Option: class {} });
     const namesInTree = () => {
         const names = [];

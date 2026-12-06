@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using PrKanban.Data;
 using PrKanban.Models;
 using PrKanban.Controllers;
+using Microsoft.Data.Sqlite;
+using System.Globalization;
 
 namespace PrKanban.Services;
 
@@ -10,6 +12,104 @@ namespace PrKanban.Services;
 /// </summary>
 public sealed class TimeEntryService(PrKanbanContext context) : ITimeEntryService
 {
+    public async System.Threading.Tasks.Task<int> CreateWeekAsync(
+        string taskId, string userId, CreateWeekTimeEntriesRequest request, CancellationToken cancellationToken = default)
+    {
+        if (request is null || request.Entries is not { Length: > 0 and <= 5 }
+            || request.ReplaceDays is not { Length: <= 5 } || request.ExpectedEntries is null)
+            throw new ArgumentException("Invalid week booking");
+
+        var days = new HashSet<DateTime>();
+        foreach (var day in request.ReplaceDays)
+        {
+            if (day is null || !DateTime.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var date) || date == DateTime.MaxValue.Date || !days.Add(date))
+                throw new ArgumentException("Invalid or duplicate replacement day");
+        }
+
+        var expected = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        foreach (var entry in request.ExpectedEntries)
+        {
+            if (entry is null || string.IsNullOrWhiteSpace(entry.Id) || entry.UpdatedAt == default
+                || !expected.TryAdd(entry.Id, entry.UpdatedAt.UtcDateTime))
+                throw new ArgumentException("Invalid or duplicate expected entry");
+        }
+        if (days.Count == 0 && expected.Count != 0)
+            throw new ArgumentException("Expected entries require replacement days");
+
+        var newEntries = new List<TimeEntry>();
+        var uniqueEntries = new HashSet<CreateTimeEntryRequest>();
+        foreach (var entry in request.Entries)
+        {
+            if (entry is null || entry.StartTime == default || !uniqueEntries.Add(entry))
+                throw new ArgumentException("Invalid or duplicate new entry");
+
+            var duration = entry.DurationHours ?? (entry.EndTime - entry.StartTime)?.TotalHours ?? 0;
+            if (!double.IsFinite(duration) || duration <= 0 ||
+                (entry.EndTime.HasValue && (entry.EndTime <= entry.StartTime ||
+                    (entry.DurationHours.HasValue && Math.Abs((entry.EndTime.Value - entry.StartTime).TotalHours - duration) > 1e-8))))
+                throw new ArgumentException("Invalid duration");
+
+            newEntries.Add(new TimeEntry
+            {
+                TaskId = taskId,
+                UserId = userId,
+                StartTime = entry.StartTime.UtcDateTime,
+                EndTime = entry.EndTime?.UtcDateTime,
+                DurationHours = duration,
+                Comment = entry.Comment,
+                IsBillable = entry.IsBillable
+            });
+        }
+
+        var entryDays = newEntries.Select(entry => entry.StartTime.Date).ToHashSet();
+        if (days.Any(day => !entryDays.Contains(day)))
+            throw new ArgumentException("Replacement days must match new entries");
+
+        await context.Database.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            var connection = (SqliteConnection)context.Database.GetDbConnection();
+            // Reserve the SQLite writer before reading the snapshot to prevent a check/write race.
+            await using var transaction = connection.BeginTransaction(deferred: false);
+            await using var enlistment = await context.Database.UseTransactionAsync(transaction, cancellationToken);
+
+            if (!await context.Tasks.AnyAsync(t => t.Id == taskId, cancellationToken) ||
+                !await context.Users.AnyAsync(u => u.Id == userId, cancellationToken))
+                throw new KeyNotFoundException();
+
+            var existing = new List<TimeEntry>();
+            foreach (var day in days)
+            {
+                var nextDay = day.AddDays(1);
+                existing.AddRange(await context.TimeEntries
+                    .AsNoTracking()
+                    .Where(e => e.TaskId == taskId && e.StartTime >= day && e.StartTime < nextDay)
+                    .ToListAsync(cancellationToken));
+            }
+
+            if (existing.Count != expected.Count || existing.Any(e =>
+                    e.Locked || !expected.TryGetValue(e.Id, out var updatedAt) || e.UpdatedAt != updatedAt))
+                throw new WeekTimeEntriesConflictException();
+
+            foreach (var day in days)
+            {
+                var nextDay = day.AddDays(1);
+                await context.TimeEntries
+                    .Where(e => e.TaskId == taskId && e.StartTime >= day && e.StartTime < nextDay)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
+            context.TimeEntries.AddRange(newEntries);
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return newEntries.Count;
+        }
+        finally
+        {
+            await context.Database.CloseConnectionAsync();
+        }
+    }
+
     public async System.Threading.Tasks.Task<TimeEntryResponse?> GetByIdAsync(string taskId, string timeEntryId, CancellationToken cancellationToken = default)
     {
         var entry = await context.TimeEntries
@@ -211,3 +311,6 @@ public sealed class TimeEntryService(PrKanbanContext context) : ITimeEntryServic
         );
     }
 }
+
+/// <summary>The replacement snapshot is stale or contains a locked entry.</summary>
+public sealed class WeekTimeEntriesConflictException : Exception;

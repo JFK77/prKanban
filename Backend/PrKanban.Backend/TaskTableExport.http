@@ -1,7 +1,9 @@
 @baseUrl = http://localhost:5000
+@csrfToken = replace-with-requestToken
 
 ### Export filtered task rows (requires a signed-in Admin or User session)
 POST {{baseUrl}}/api/v1/task-table/export
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -11,6 +13,7 @@ Content-Type: application/json
 
 ### Reject mismatched row lengths
 POST {{baseUrl}}/api/v1/task-table/export
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {

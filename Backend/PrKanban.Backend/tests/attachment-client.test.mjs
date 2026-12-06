@@ -18,6 +18,7 @@ for (const [status, language, expected] of [
             fetch: async () => ({ status, ok: false, json: async () => ({ title: 'server error' }) })
         };
         runInNewContext(source, context);
+        window.apiFetch = context.fetch;
         await assert.rejects(window.TaskAPI.uploadTaskAttachment('task', { name: 'file.txt' }), { message: expected });
     });
 }

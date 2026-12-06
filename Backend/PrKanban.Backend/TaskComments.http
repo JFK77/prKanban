@@ -1,4 +1,5 @@
 @baseUrl = http://localhost:5000
+@csrfToken = replace-with-requestToken
 @cookie = .AspNetCore.Identity.Application=REPLACE_ME
 @taskId = REPLACE_WITH_TASK_ID
 @commentId = REPLACE_WITH_COMMENT_ID
@@ -13,6 +14,7 @@ Cookie: {{cookie}}
 
 ### Create a comment
 POST {{baseUrl}}/api/v1/tasks/{{taskId}}/comments
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
@@ -20,6 +22,7 @@ Content-Type: application/json
 
 ### Edit a comment
 PUT {{baseUrl}}/api/v1/tasks/{{taskId}}/comments/{{commentId}}
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
@@ -27,6 +30,7 @@ Content-Type: application/json
 
 ### Delete a comment
 DELETE {{baseUrl}}/api/v1/tasks/{{taskId}}/comments/{{commentId}}
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 
 ### A missing comment returns 404

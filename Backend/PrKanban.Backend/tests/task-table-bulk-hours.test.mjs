@@ -2,14 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { parseHoursInput, formatHoursValue, parseTableHoursInput } from '../wwwroot/hours.mjs';
 
-const html = await readFile(new URL('../wwwroot/index.html', import.meta.url), 'utf8');
+const html = await readFile(new URL('../wwwroot/board.js', import.meta.url), 'utf8');
 const start = html.indexOf('        function renderTableBulkToolbar()');
 const end = html.indexOf('        let tableExportBusy', start);
-const hoursStart = html.indexOf('        function parseHoursInput(text)');
-const hoursEnd = html.indexOf('        // Shared with hierarchy.js', hoursStart);
-assert.ok(start >= 0 && end > start && hoursStart >= 0 && hoursEnd > hoursStart);
-const code = html.slice(hoursStart, hoursEnd) + html.slice(start, end) +
+assert.ok(start >= 0 && end > start);
+const code = html.slice(start, end) +
     '\nwindow.renderToolbar = renderTableBulkToolbar; window.applyBulk = applyTableBulk;';
 
 function harness(initial, failureId = null) {
@@ -55,7 +54,8 @@ function harness(initial, failureId = null) {
             : { classList: { contains: () => true } }
     };
     runInNewContext(code, {
-        window, document, selectedTableTasks: selected, tasks, owners: [], workflowPaths: {}, tagsConfig: {},
+        window, document, parseHoursInput, formatHoursValue, parseTableHoursInput,
+        selectedTableTasks: selected, tasks, owners: [], workflowPaths: {}, tagsConfig: {},
         tableBulkBusy: false, tableInlineBusy: false, taskDataStatus: 'ready',
         tableUserId: () => 'user', activeProjectBoardId: '', ensureAuthenticatedOrToast: () => true,
         closeTableBulkFlyouts() {}, renderBoard() {}, normalizeTaskFromAPI: value => value,

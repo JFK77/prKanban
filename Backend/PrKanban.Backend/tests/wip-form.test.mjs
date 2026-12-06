@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const source = await readFile(new URL('../wwwroot/index.html', import.meta.url), 'utf8');
+const source = await readFile(new URL('../wwwroot/board.js', import.meta.url), 'utf8');
 const formCode = source.slice(source.indexOf("        const wipDialog ="),
     source.indexOf('        function validateWorkflowMove'));
 assert.ok(formCode.includes("document.getElementById('wip-form').addEventListener"));

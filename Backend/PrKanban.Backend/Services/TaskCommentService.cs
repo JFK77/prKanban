@@ -19,7 +19,7 @@ public sealed class TaskCommentService(PrKanbanContext db) : ITaskCommentService
     private static TaskCommentResponse Map(TaskComment comment) => new(
         comment.Id, comment.TaskId, comment.UserId,
         string.IsNullOrWhiteSpace(comment.User.FullName) ? comment.User.UserName ?? "User" : comment.User.FullName,
-        comment.Body,
+        TaskDescriptionSanitizer.Sanitize(comment.Body),
         new DateTimeOffset(DateTime.SpecifyKind(comment.CreatedAt, DateTimeKind.Utc)),
         new DateTimeOffset(DateTime.SpecifyKind(comment.UpdatedAt, DateTimeKind.Utc)));
 

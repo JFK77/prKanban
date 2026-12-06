@@ -1,0 +1,2 @@
+# Generated assets must match the bytes produced by the pinned packages on every platform.
+Backend/PrKanban.Backend/wwwroot/assets/** -text

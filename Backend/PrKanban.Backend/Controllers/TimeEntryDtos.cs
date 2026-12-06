@@ -31,6 +31,29 @@ public sealed record CreateTimeEntryRequest
     public bool IsBillable { get; init; } = true;
 }
 
+/// <summary>Atomic creation and optional replacement of task time entries.</summary>
+public sealed record CreateWeekTimeEntriesRequest
+{
+    /// <summary>New time entries.</summary>
+    public required CreateTimeEntryRequest[] Entries { get; init; }
+    /// <summary>UTC calendar days whose existing entries should be replaced.</summary>
+    public required string[] ReplaceDays { get; init; }
+    /// <summary>Snapshot of all existing entries on the replacement days.</summary>
+    public required ExpectedTimeEntry[] ExpectedEntries { get; init; }
+}
+
+/// <summary>Identity and last modification time of an existing entry.</summary>
+public sealed record ExpectedTimeEntry
+{
+    /// <summary>Existing entry ID.</summary>
+    public required string Id { get; init; }
+    /// <summary>Last modification time from the read response.</summary>
+    public required DateTimeOffset UpdatedAt { get; init; }
+}
+
+/// <summary>Number of entries created by a week booking.</summary>
+public sealed record CreateWeekTimeEntriesResponse(int CreatedCount);
+
 /// <summary>
 /// Payload for updating an existing time entry
 /// </summary>

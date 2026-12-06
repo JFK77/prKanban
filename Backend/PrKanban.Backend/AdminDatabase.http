@@ -1,4 +1,12 @@
 @baseUrl = http://localhost:5000
+@csrfToken = replace-with-requestToken
+
+### Obtain a token and retain the response cookie; obtain a new token after login/logout
+GET {{baseUrl}}/api/v1/auth/antiforgery
+
+### Create a server-side backup (Admin, configured backup directory and both cookies required)
+POST {{baseUrl}}/api/v1/admin/database/backups
+X-CSRF-TOKEN: {{csrfToken}}
 
 ### Read database information (requires an authenticated Admin cookie)
 GET {{baseUrl}}/api/v1/admin/database
@@ -11,6 +19,7 @@ GET {{baseUrl}}/api/v1/admin/users/example-id
 
 ### Create a user
 POST {{baseUrl}}/api/v1/admin/users
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -22,6 +31,7 @@ Content-Type: application/json
 
 ### Update or deactivate a user without deleting tasks
 PUT {{baseUrl}}/api/v1/admin/users/example-id
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -36,6 +46,7 @@ GET {{baseUrl}}/api/v1/translations
 
 ### Save the signed-in user's language (requires an authenticated cookie)
 PUT {{baseUrl}}/api/v1/auth/language
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {

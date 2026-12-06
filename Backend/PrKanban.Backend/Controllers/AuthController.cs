@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using PrKanban.Models;
@@ -31,50 +32,29 @@ namespace PrKanban.Controllers
             _language = language;
         }
 
+        /// <summary>Returns a request token for subsequent same-origin API writes.</summary>
+        [HttpGet("antiforgery")]
+        [AllowAnonymous]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public IActionResult Antiforgery([FromServices] IAntiforgery antiforgery)
+        {
+            var tokens = antiforgery.GetAndStoreTokens(HttpContext);
+            return Ok(new { requestToken = tokens.RequestToken });
+        }
+
         /// <summary>
-        /// POST /api/v1/auth/register - Register a new user
+        /// POST /api/v1/auth/register - Public registration is disabled
         /// </summary>
         [HttpPost("register")]
-        public async Task<IActionResult> Register([FromBody] RegisterRequest request)
+        public IActionResult Register([FromBody] RegisterRequest request)
         {
-            if (!ModelState.IsValid)
-                return BadRequest(ModelState);
-
-            var user = new ApplicationUser
-            {
-                UserName = request.Email,
-                Email = request.Email,
-                FullName = request.FullName ?? request.Email.Split('@')[0],
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow
-            };
-
-            var result = await _userManager.CreateAsync(user, request.Password);
-
-            if (result.Succeeded)
-            {
-                await _userManager.AddToRoleAsync(user, "User");
-                _logger.LogInformation($"User {user.Email} registered successfully");
-
-                return Ok(new
-                {
-                    success = true,
-                    data = new
-                    {
-                        userId = user.Id,
-                        email = user.Email,
-                        message = "User registered successfully"
-                    }
-                });
-            }
-
-            return BadRequest(new
+            return StatusCode(StatusCodes.Status403Forbidden, new
             {
                 success = false,
                 error = new
                 {
-                    code = "REGISTRATION_FAILED",
-                    message = string.Join(", ", result.Errors.Select(e => e.Description))
+                    code = "REGISTRATION_DISABLED",
+                    message = "Public registration is disabled. Contact an administrator."
                 }
             });
         }

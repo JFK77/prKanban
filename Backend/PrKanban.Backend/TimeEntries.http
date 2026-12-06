@@ -1,19 +1,22 @@
 @baseUrl = http://localhost:5000
+@csrfToken = replace-with-requestToken
 @taskId = task_123abc
 @timeEntryId = abc123def456
 
+# Authenticate with the application cookie. First GET /api/v1/auth/antiforgery
+# using the same cookie jar, then send both its antiforgery cookie and requestToken.
+# Obtain a new token after login or logout.
+
 ### Get all time entries for a task
 GET {{baseUrl}}/api/tasks/{{taskId}}/time-entries
-Authorization: Bearer YOUR_TOKEN_HERE
 
 ### Get a specific time entry
 GET {{baseUrl}}/api/tasks/{{taskId}}/time-entries/{{timeEntryId}}
-Authorization: Bearer YOUR_TOKEN_HERE
 
 ### Create a time entry with start and end time
 POST {{baseUrl}}/api/tasks/{{taskId}}/time-entries
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
-Authorization: Bearer YOUR_TOKEN_HERE
 
 {
   "startTime": "2024-01-15T09:00:00Z",
@@ -24,8 +27,8 @@ Authorization: Bearer YOUR_TOKEN_HERE
 
 ### Create a time entry with direct duration
 POST {{baseUrl}}/api/tasks/{{taskId}}/time-entries
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
-Authorization: Bearer YOUR_TOKEN_HERE
 
 {
   "startTime": "2024-01-15T14:00:00Z",
@@ -36,8 +39,8 @@ Authorization: Bearer YOUR_TOKEN_HERE
 
 ### Create a non-billable time entry
 POST {{baseUrl}}/api/tasks/{{taskId}}/time-entries
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
-Authorization: Bearer YOUR_TOKEN_HERE
 
 {
   "startTime": "2024-01-15T11:00:00Z",
@@ -48,8 +51,8 @@ Authorization: Bearer YOUR_TOKEN_HERE
 
 ### Update a time entry
 PUT {{baseUrl}}/api/tasks/{{taskId}}/time-entries/{{timeEntryId}}
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
-Authorization: Bearer YOUR_TOKEN_HERE
 
 {
   "durationHours": 2,
@@ -59,4 +62,25 @@ Authorization: Bearer YOUR_TOKEN_HERE
 
 ### Delete a time entry
 DELETE {{baseUrl}}/api/tasks/{{taskId}}/time-entries/{{timeEntryId}}
-Authorization: Bearer YOUR_TOKEN_HERE
+X-CSRF-TOKEN: {{csrfToken}}
+
+### Atomic week booking (Admin or User)
+# For replacement, include each selected UTC day and every existing entry on
+# those days from the GET response, with its exact id and updatedAt. Every
+# replacement day must contain a new entry. Entries belonging to other users
+# are also replaced. A stale snapshot or locked entry returns 409 and makes
+# no changes. For append-only use empty arrays. After a lost response, read
+# the current entries before deciding whether to retry.
+POST {{baseUrl}}/api/tasks/{{taskId}}/time-entries/week
+X-CSRF-TOKEN: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "entries": [
+    { "startTime": "2024-01-15T08:00:00Z", "durationHours": 1.5, "isBillable": true }
+  ],
+  "replaceDays": ["2024-01-15"],
+  "expectedEntries": [
+    { "id": "{{timeEntryId}}", "updatedAt": "2024-01-15T12:00:00Z" }
+  ]
+}

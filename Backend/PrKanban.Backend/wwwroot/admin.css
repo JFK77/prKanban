@@ -1,0 +1,20 @@
+#user-panel-resizer {
+    width: 8px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    background: #e2e8f0;
+}
+#user-panel-resizer:hover, #user-panel-resizer:focus-visible { background: #3b82f6; }
+.is-resizing * { user-select: none; }
+@media (max-width: 767px) {
+    #user-panel {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        max-width: calc(100vw - 24px);
+        z-index: 60;
+        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.2);
+    }
+    #user-panel-resizer { display: none; }
+}

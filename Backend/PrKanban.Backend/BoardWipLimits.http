@@ -1,4 +1,5 @@
 @baseUrl = http://localhost:5000
+@csrfToken = replace-with-requestToken
 @cookie = replace-with-authentication-cookie
 
 ### Read shared limits
@@ -7,6 +8,7 @@ Cookie: {{cookie}}
 
 ### Set the main-board In Progress Doing limit
 PUT {{baseUrl}}/api/v1/board-wip-limits
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
@@ -14,6 +16,7 @@ Content-Type: application/json
 
 ### Clear a project-board column limit (replace the IDs)
 PUT {{baseUrl}}/api/v1/board-wip-limits
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
@@ -21,6 +24,7 @@ Content-Type: application/json
 
 ### Invalid main-board lane
 PUT {{baseUrl}}/api/v1/board-wip-limits
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 

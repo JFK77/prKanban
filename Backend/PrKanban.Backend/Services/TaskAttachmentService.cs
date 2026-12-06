@@ -84,8 +84,17 @@ public sealed class TaskAttachmentService(
             return new(null, StatusCodes.Status404NotFound, "Task not found.");
 
         await using var buffer = new MemoryStream((int)length);
-        await content.CopyToAsync(buffer, cancellationToken);
-        if (buffer.Length != length)
+        var chunk = new byte[81920];
+        while (buffer.Length < length)
+        {
+            var remaining = (int)Math.Min(chunk.Length, length - buffer.Length);
+            var read = await content.ReadAsync(chunk.AsMemory(0, remaining), cancellationToken);
+            if (read == 0)
+                break;
+            await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
+        }
+        if (buffer.Length != length ||
+            await content.ReadAsync(chunk.AsMemory(0, 1), cancellationToken) != 0)
             return new(null, StatusCodes.Status400BadRequest, "The uploaded file length did not match.");
 
         var bytes = buffer.ToArray();

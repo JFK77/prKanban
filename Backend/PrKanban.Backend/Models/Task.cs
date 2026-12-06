@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using PrKanban.Services;
 
 namespace PrKanban.Models
 {
@@ -72,6 +73,7 @@ namespace PrKanban.Models
         /// <summary>
         /// Detailed task description
         /// </summary>
+        [JsonConverter(typeof(TaskDescriptionJsonConverter))]
         public string? Description { get; set; }
 
         /// <summary>

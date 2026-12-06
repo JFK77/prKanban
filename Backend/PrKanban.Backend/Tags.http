@@ -1,0 +1,68 @@
+@baseUrl = http://localhost:5000
+@csrfToken = replace-with-requestToken
+# Sign in as an administrator in the REST client and retain its auth and antiforgery cookies.
+@cookie = .AspNetCore.Identity.Application=REPLACE_ME; .AspNetCore.Antiforgery.REPLACE_ME=REPLACE_ME
+
+### Get a request token before writes; keep the returned antiforgery cookie and requestToken.
+GET {{baseUrl}}/api/v1/auth/antiforgery
+Cookie: {{cookie}}
+
+### Read shared definitions (Admin or User)
+GET {{baseUrl}}/api/v1/tags
+Cookie: {{cookie}}
+
+### Read historical sources (Admin only; User receives 403)
+# Returns configId, userId and the original tagsConfigJson string, including malformed JSON or "{}".
+# Results are sorted by configId; null and empty strings are omitted. No data is imported or changed.
+GET {{baseUrl}}/api/v1/tags/legacy-sources
+Cookie: {{cookie}}
+
+### Create a shared tag (Admin); duplicate names return 409
+POST {{baseUrl}}/api/v1/tags
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"name":"Review","color":"#123456","sortOrder":10}
+
+### Update its color/order (or rename an unused tag)
+PUT {{baseUrl}}/api/v1/tags?name=Review
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"name":"Review","color":"#654321","sortOrder":5}
+
+### Rename a tag in use returns 409 InUse; task tags are never rewritten
+PUT {{baseUrl}}/api/v1/tags?name=Review
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"name":"Review - QA","color":"#654321","sortOrder":5}
+
+### Import confirmed local definitions (Admin); identical imports are idempotent
+POST {{baseUrl}}/api/v1/tags/import
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"configurations":[{"name":"Review","color":"#654321","sortOrder":5},{"name":"Imported","color":"#abcdef","sortOrder":20}]}
+
+### Importing a different definition for an existing name aborts all writes (409 ImportConflict)
+POST {{baseUrl}}/api/v1/tags/import
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: {{cookie}}
+Content-Type: application/json
+
+{"configurations":[{"name":"New but not saved","color":"#abcdef","sortOrder":20},{"name":"Review","color":"#ffffff","sortOrder":5}]}
+
+### Delete an unused tag (204); deleting a tag in use returns 409 InUse
+DELETE {{baseUrl}}/api/v1/tags?name=Imported
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: {{cookie}}
+
+### Missing tag returns 404
+DELETE {{baseUrl}}/api/v1/tags?name=Does%20not%20exist
+X-CSRF-TOKEN: {{csrfToken}}
+Cookie: {{cookie}}

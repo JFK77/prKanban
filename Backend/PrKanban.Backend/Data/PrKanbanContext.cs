@@ -28,9 +28,11 @@ namespace PrKanban.Data
         public DbSet<HierarchyPosition> HierarchyPositions { get; set; }
         public DbSet<ProjectBoardColumn> ProjectBoardColumns { get; set; }
         public DbSet<ProjectBoardLead> ProjectBoardLeads { get; set; }
+        public DbSet<ProjectMembership> ProjectMemberships { get; set; }
         public DbSet<ProjectBoardTaskPosition> ProjectBoardTaskPositions { get; set; }
         public DbSet<BoardWipLimit> BoardWipLimits { get; set; }
         public DbSet<TaskTypeDefinition> TaskTypeDefinitions { get; set; }
+        public DbSet<TagConfiguration> TagConfigurations { get; set; }
 
         /// <summary>
         /// DbSet for board configurations
@@ -125,6 +127,20 @@ namespace PrKanban.Data
                 entity.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             });
+            modelBuilder.Entity<ProjectMembership>(entity =>
+            {
+                entity.HasKey(x => new { x.UserId, x.ProjectId });
+                entity.Property(x => x.UserId).IsRequired();
+                entity.Property(x => x.ProjectId).IsRequired().HasMaxLength(256);
+                entity.Property(x => x.CreatedAt).IsRequired();
+                entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
+                entity.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_ProjectMemberships_Role", "\"Role\" IN (0, 1, 2)");
+                    t.HasCheckConstraint("CK_ProjectMemberships_AllowedAreas", "\"AllowedAreas\" >= 0 AND (\"AllowedAreas\" & ~63) = 0");
+                });
+            });
             modelBuilder.Entity<ProjectBoardTaskPosition>(entity =>
             {
                 entity.HasKey(x => x.TaskId);
@@ -149,6 +165,24 @@ namespace PrKanban.Data
                 entity.Property(x => x.Name).HasMaxLength(100);
                 entity.Property(x => x.Color).IsRequired().HasMaxLength(7);
                 entity.Property(x => x.PathJson).IsRequired();
+            });
+            modelBuilder.Entity<TagConfiguration>(entity =>
+            {
+                entity.HasKey(x => x.Name);
+                entity.Property(x => x.Name).IsRequired().HasMaxLength(100);
+                entity.Property(x => x.Color).IsRequired().HasMaxLength(7);
+                entity.Property(x => x.SortOrder).IsRequired();
+                entity.Property(x => x.CreatedAt).IsRequired();
+                entity.Property(x => x.UpdatedAt).IsRequired();
+                entity.ToTable(t =>
+                {
+                    t.HasCheckConstraint(
+                        "CK_TagConfigurations_Name", "length(\"Name\") BETWEEN 1 AND 100 AND \"Name\" = trim(\"Name\")");
+                    t.HasCheckConstraint(
+                        "CK_TagConfigurations_Color",
+                        "length(\"Color\") = 7 AND substr(\"Color\", 1, 1) = '#' AND substr(\"Color\", 2) NOT GLOB '*[^0-9A-Fa-f]*'");
+                    t.HasCheckConstraint("CK_TagConfigurations_SortOrder", "\"SortOrder\" >= 0");
+                });
             });
 
             modelBuilder.Entity<TranslationEntry>(entity =>

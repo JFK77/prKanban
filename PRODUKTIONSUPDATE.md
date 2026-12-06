@@ -1,5 +1,15 @@
 # Produktionsupdate
 
+Vor Erstellung des Update-ZIP werden die lokalen Frontend-Assets gemäß
+`Backend/PrKanban.Backend/README.md` erzeugt und mit `npm run check` geprüft.
+Das veröffentlichte Paket muss `wwwroot/assets` einschließlich Fonts, PDF-
+Bibliotheken und Lizenzen sowie `wwwroot/board.css` und `wwwroot/html-safety.js`
+und die übrigen Frontend-Module (`board.js`, `board-filters.mjs`, `multi-filter-dropdown.mjs`, `task-card.mjs`, `task-order.mjs`, `swimlanes.mjs`, `task-checklists.mjs`, `task-attachments.mjs`, `theme.js`,
+`hours.mjs`) enthalten; auf dem
+Server ist kein Node-Build erforderlich. Die bisherigen
+Migrationseinschränkungen in `KNOWN_BUGS.md` und die Freigabe-/Restore-Prüfungen
+im Masterplan gelten weiterhin.
+
 1. Das Update-ZIP auf den Server kopieren und in den **leeren** Ordner
    `C:\Temp\prkanban-update` entpacken. Die Datei
    `C:\Temp\prkanban-update\PrKanban.Backend.dll` muss danach direkt dort liegen.
@@ -19,7 +29,15 @@ if ($missing) {
     throw "Diese Pfade fehlen:`n$($missing -join "`n")"
 }
 if (!(Test-Path -LiteralPath "$source\PrKanban.Backend.dll") -or
-    !(Test-Path -LiteralPath "$source\wwwroot\index.html")) {
+    !(Test-Path -LiteralPath "$source\wwwroot\index.html") -or
+    !(Test-Path -LiteralPath "$source\wwwroot\board.js") -or
+    !(Test-Path -LiteralPath "$source\wwwroot\board-filters.mjs") -or
+    !(Test-Path -LiteralPath "$source\wwwroot\multi-filter-dropdown.mjs") -or
+    !(Test-Path -LiteralPath "$source\wwwroot\task-card.mjs") -or
+    !(Test-Path -LiteralPath "$source\wwwroot\task-order.mjs") -or
+    !(Test-Path -LiteralPath "$source\wwwroot\swimlanes.mjs") -or
+    !(Test-Path -LiteralPath "$source\wwwroot\task-checklists.mjs") -or
+    !(Test-Path -LiteralPath "$source\wwwroot\task-attachments.mjs")) {
     throw "Kein gültiges prKanban-Update in $source gefunden. ZIP direkt in diesen Ordner entpacken."
 }
 

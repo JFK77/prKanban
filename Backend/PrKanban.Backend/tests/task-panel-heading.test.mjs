@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const source = await readFile(new URL('../wwwroot/index.html', import.meta.url), 'utf8');
+const source = await readFile(new URL('../wwwroot/board.js', import.meta.url), 'utf8');
 const start = source.indexOf('        function renderTaskPanelHeading(');
 const end = source.indexOf('        window.openAddTaskModal', start);
 assert.ok(start >= 0 && end > start);

@@ -1,4 +1,5 @@
 @baseUrl = http://localhost:5000
+@csrfToken = replace-with-requestToken
 # Sign in as an administrator in the REST client and supply its authentication cookie.
 @cookie = .AspNetCore.Identity.Application=REPLACE_ME
 
@@ -8,6 +9,7 @@ Cookie: {{cookie}}
 
 ### Create a type (Admin)
 POST {{baseUrl}}/api/v1/task-types
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
@@ -15,6 +17,7 @@ Content-Type: application/json
 
 ### Rename or update it (Admin)
 PUT {{baseUrl}}/api/v1/task-types?name=Review
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
@@ -22,6 +25,7 @@ Content-Type: application/json
 
 ### Import confirmed local definitions without removing other types (Admin)
 POST {{baseUrl}}/api/v1/task-types/import
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
@@ -29,8 +33,10 @@ Content-Type: application/json
 
 ### Delete an unused type (Admin); in-use types return 409
 DELETE {{baseUrl}}/api/v1/task-types?name=Review%20%2F%20QA
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 
 ### Missing type returns 404
 DELETE {{baseUrl}}/api/v1/task-types?name=Does%20not%20exist
+X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}

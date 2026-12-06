@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const html = await readFile(new URL('../wwwroot/index.html', import.meta.url), 'utf8');
+const html = await readFile(new URL('../wwwroot/board.js', import.meta.url), 'utf8');
 const start = html.indexOf('        let taskActionsMenu = null;');
 const end = html.indexOf('        window.createTaskActionsButton = createTaskActionsButton;', start);
 assert.ok(start >= 0 && end > start);

@@ -10,6 +10,9 @@ Install the .NET 10 SDK. Check `ConnectionStrings:DefaultConnection` in
 whose parent directory exists. Do not point development at the production
 database. Existing EF Core migrations run automatically on application startup;
 back up existing data before running a new version.
+An empty isolated database and a synthetic older migration state have been tested.
+Compatibility with actual older databases is not established; see
+[known bugs](KNOWN_BUGS.md) and test an authorized backup before upgrading.
 
 From the repository root:
 
@@ -19,6 +22,9 @@ dotnet run --project Backend\PrKanban.Backend\PrKanban.Backend.csproj --launch-p
 
 Open [http://localhost:5000](http://localhost:5000). Swagger is available at
 `http://localhost:5000/swagger` in Development.
+Public registration is disabled; administrators create accounts. The
+[handover](ADMIN_HANDOVER.md#initial-administrator-and-recovery) describes the
+local recovery tool for an initialized database without an active administrator.
 
 ## Sharing links
 

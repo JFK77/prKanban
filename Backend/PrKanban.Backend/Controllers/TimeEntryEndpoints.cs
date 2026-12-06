@@ -18,7 +18,7 @@ public static class TimeEntryEndpoints
     {
         var group = app.MapGroup("/api/tasks/{taskId}/time-entries")
             .WithTags("Time Entries")
-            .RequireAuthorization();
+            .RequireAuthorization(policy => policy.RequireRole("Admin", "User"));
 
         group.MapGet("", GetTimeEntries)
             .WithName("GetTimeEntries")
@@ -41,6 +41,14 @@ public static class TimeEntryEndpoints
             .Produces<TimeEntryResponse>(StatusCodes.Status201Created)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound);
+
+        group.MapPost("week", CreateWeekTimeEntries)
+            .WithName("CreateWeekTimeEntries")
+            .WithSummary("Atomically create and optionally replace time entries")
+            .Produces<CreateWeekTimeEntriesResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
 
         group.MapPut("{timeEntryId}", UpdateTimeEntry)
             .WithName("UpdateTimeEntry")
@@ -67,7 +75,7 @@ public static class TimeEntryEndpoints
 
         app.MapPost("/api/time-entries/lock-period", LockPeriod)
             .WithTags("Time Entries")
-            .RequireAuthorization()
+            .RequireAuthorization(policy => policy.RequireRole("Admin", "User"))
             .WithName("LockTimeEntryPeriod")
             .WithSummary("Lock all time entries of a billing period")
             .WithDescription("Locks every unlocked time entry of the given tasks whose start time lies within the period.")
@@ -132,6 +140,7 @@ public static class TimeEntryEndpoints
             var entry = await service.UpdateAsync(taskId, timeEntryId, request, cancellationToken);
             return TypedResults.Ok(entry);
         }
+
         catch (KeyNotFoundException)
         {
             return TypedResults.NotFound();
@@ -143,6 +152,37 @@ public static class TimeEntryEndpoints
         catch (ArgumentException)
         {
             return TypedResults.BadRequest();
+        }
+    }
+
+    private static async System.Threading.Tasks.Task<Results<Ok<CreateWeekTimeEntriesResponse>, BadRequest, NotFound, Conflict>> CreateWeekTimeEntries(
+        string taskId,
+        CreateWeekTimeEntriesRequest request,
+        ITimeEntryService service,
+        HttpContext httpContext,
+        CancellationToken cancellationToken)
+    {
+        var userId = httpContext.User.FindFirst("sub")?.Value
+            ?? httpContext.User.FindFirst("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier")?.Value;
+        if (string.IsNullOrWhiteSpace(userId))
+            return TypedResults.NotFound();
+
+        try
+        {
+            var count = await service.CreateWeekAsync(taskId, userId, request, cancellationToken);
+            return TypedResults.Ok(new CreateWeekTimeEntriesResponse(count));
+        }
+        catch (KeyNotFoundException)
+        {
+            return TypedResults.NotFound();
+        }
+        catch (ArgumentException)
+        {
+            return TypedResults.BadRequest();
+        }
+        catch (WeekTimeEntriesConflictException)
+        {
+            return TypedResults.Conflict();
         }
     }
 

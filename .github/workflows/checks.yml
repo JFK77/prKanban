@@ -1,0 +1,47 @@
+name: Current checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  current-checks:
+    runs-on: windows-latest
+    env:
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Restore local EF tool
+        run: dotnet tool restore
+      - name: Install frontend asset dependencies
+        shell: pwsh
+        run: |
+          Set-Location Backend\PrKanban.FrontendAssets
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install browser test dependencies
+        shell: pwsh
+        run: |
+          Set-Location Backend\PrKanban.BrowserTests
+          $cache = Join-Path (Get-Location) '.cache'
+          $temp = Join-Path $cache 'tmp'
+          New-Item -ItemType Directory -Force -Path $temp | Out-Null
+          $env:npm_config_cache = Join-Path $cache 'npm'
+          $env:TEMP = $temp
+          $env:TMP = $temp
+          $env:TMPDIR = $temp
+          dotnet tool restore --tool-manifest .config\dotnet-tools.json --configfile NuGet.Config
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run install-browser
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and run current checks
+        shell: pwsh
+        run: .\run-checks.ps1

@@ -1,9 +1,11 @@
 @baseUrl = http://localhost:5000
+@csrfToken = replace-with-requestToken
 @taskId = replace-with-task-id
 @beforeTaskId = replace-with-task-id-in-target-lane
 
 ### Move a task before another task (requires an Admin or User session cookie)
 PUT {{baseUrl}}/api/v1/tasks/{{taskId}}/position
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {
@@ -14,6 +16,7 @@ Content-Type: application/json
 
 ### Move a task to the end of another lane
 PUT {{baseUrl}}/api/v1/tasks/{{taskId}}/position
+X-CSRF-TOKEN: {{csrfToken}}
 Content-Type: application/json
 
 {

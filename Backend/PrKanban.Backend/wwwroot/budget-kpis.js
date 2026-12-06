@@ -756,9 +756,9 @@ function loadScriptOnce(src) {
 
 async function ensureJsPdf() {
     if (!window.jspdf?.jsPDF)
-        await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+        await loadScriptOnce('/assets/jspdf.umd.min.js?v=1');
     if (!window.jspdf.jsPDF.API.autoTable)
-        await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+        await loadScriptOnce('/assets/jspdf.plugin.autotable.min.js?v=1');
     return window.jspdf.jsPDF;
 }
 
@@ -1262,7 +1262,7 @@ export function openBillingReportModal(context) {
             const userId = state.userEmail
                 ? data.rows.find(row => row.entry.userEmail === state.userEmail)?.entry.userId || null
                 : null;
-            const response = await fetch('/api/time-entries/lock-period', {
+            const response = await window.apiFetch('/api/time-entries/lock-period', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
@@ -1290,7 +1290,7 @@ export function openBillingReportModal(context) {
     excelButton.addEventListener('click', async () => {
         excelButton.disabled = true;
         try {
-            const response = await fetch('/api/v1/billing-report/export', {
+            const response = await window.apiFetch('/api/v1/billing-report/export', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },

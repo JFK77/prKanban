@@ -37,7 +37,7 @@
     }
 
     async function getJson(url, options = {}) {
-        const response = await fetch(url, { credentials: 'same-origin', ...options });
+        const response = await (options.method ? window.apiFetch : fetch)(url, { credentials: 'same-origin', ...options });
         if (!response.ok || response.redirected || !(response.headers.get('content-type') || '').includes('json'))
             throw new Error(`HTTP ${response.status}`);
         return response.json();

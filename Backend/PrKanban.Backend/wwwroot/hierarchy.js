@@ -30,7 +30,7 @@ function message(text, error = false) {
 }
 
 async function request(path, options = {}) {
-    const response = await fetch(`/api/v1/${path}`, { credentials: 'same-origin', ...options });
+    const response = await window.apiFetch(`/api/v1/${path}`, { credentials: 'same-origin', ...options });
     if (response.redirected || response.status === 401) throw new Error(t('hierarchy.signIn', 'Bitte anmelden, um die Struktur zu öffnen.'));
     if (!response.ok) {
         const body = (response.headers.get('content-type') || '').includes('json') ? await response.json() : null;

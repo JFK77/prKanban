@@ -2,17 +2,18 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { formatTaskCreationDate } from '../wwwroot/task-normalization.mjs';
+import { matchesBoardFilters } from '../wwwroot/board-filters.mjs';
 
-const source = await readFile(new URL('../wwwroot/index.html', import.meta.url), 'utf8');
+const source = await readFile(new URL('../wwwroot/board.js', import.meta.url), 'utf8');
 function extract(start, end) {
     const first = source.indexOf(start), last = source.indexOf(end, first);
     assert.ok(first >= 0 && last > first);
     return source.slice(first, last);
 }
 const functions = [
-    extract('        function formatTaskCreationDate(', '        // Konvertiert API-Task'),
     extract('        function renderCreatorFilterDropdown(', '        function renderTypeFilterDropdown('),
-    extract('        function matchesBoardFilters(', '        function getFilteredTasks('),
+    extract('        function getBoardFilterState(', '        function getFilteredTasks('),
     extract('        function renderTaskCreationInfo(', '        window.openAddTaskModal')
 ].join('\n');
 
@@ -38,8 +39,18 @@ function harness(tasks) {
     const dropdown = element(), storage = {};
     let rerenders = 0;
     const context = {
-        document, tasks, filterCreatorDropdown: dropdown, selectedFilterCreators: [],
+        document, tasks, filterCreatorDropdown: dropdown, selectedFilterCreators: [], matchesBoardFilters,
         selectedFilterOwners: [], selectedFilterTypes: [], selectedFilterTags: [],
+        formatTaskCreationDate: value => {
+            const previousDocument = globalThis.document;
+            globalThis.document = document;
+            try {
+                return formatTaskCreationDate(value);
+            } finally {
+                if (previousDocument === undefined) delete globalThis.document;
+                else globalThis.document = previousDocument;
+            }
+        },
         saveToStorage: (key, value) => { storage[key] = value; },
         fitFilterDropdown() {}, renderBoard() { rerenders++; },
         t: (key, fallback) => fallback
@@ -62,11 +73,11 @@ test('creator filter selects user IDs rather than duplicate display names across
     checkbox.checked = true;
     checkbox.listeners.change();
     assert.deepEqual([...h.storage.kanban_selectedFilterCreators], ['one']);
-    assert.equal(h.context.matchesBoardFilters(tasks[0]), true);
-    assert.equal(h.context.matchesBoardFilters(tasks[1]), false);
+    assert.equal(h.context.matchesBoardFilters(tasks[0], h.context.getBoardFilterState()), true);
+    assert.equal(h.context.matchesBoardFilters(tasks[1], h.context.getBoardFilterState()), false);
     assert.equal(h.rerenders, 1);
     h.dropdown.children[0].listeners.click();
-    assert.equal(h.context.matchesBoardFilters(tasks[1]), true);
+    assert.equal(h.context.matchesBoardFilters(tasks[1], h.context.getBoardFilterState()), true);
     assert.equal(h.dropdown.children[3].children[1].textContent, 'Unknown');
 });
 

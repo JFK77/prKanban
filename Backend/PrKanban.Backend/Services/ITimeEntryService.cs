@@ -22,6 +22,9 @@ public interface ITimeEntryService
     /// </summary>
     Task<TimeEntryResponse> CreateAsync(string taskId, string userId, CreateTimeEntryRequest request, CancellationToken cancellationToken = default);
 
+    /// <summary>Create and optionally replace entries atomically.</summary>
+    Task<int> CreateWeekAsync(string taskId, string userId, CreateWeekTimeEntriesRequest request, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Update an existing time entry
     /// </summary>

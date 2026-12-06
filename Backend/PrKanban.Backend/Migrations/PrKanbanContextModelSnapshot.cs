@@ -526,6 +526,68 @@ namespace PrKanban.Migrations
                     b.ToTable("ProjectDetails");
                 });
 
+            modelBuilder.Entity("PrKanban.Models.ProjectMembership", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProjectId")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("AllowedAreas")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "ProjectId");
+
+                    b.HasIndex("ProjectId");
+
+                    b.ToTable("ProjectMemberships", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProjectMemberships_AllowedAreas", "\"AllowedAreas\" >= 0 AND (\"AllowedAreas\" & ~63) = 0");
+
+                            t.HasCheckConstraint("CK_ProjectMemberships_Role", "\"Role\" IN (0, 1, 2)");
+                        });
+                });
+
+            modelBuilder.Entity("PrKanban.Models.TagConfiguration", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Name");
+
+                    b.ToTable("TagConfigurations", t =>
+                        {
+                            t.HasCheckConstraint("CK_TagConfigurations_Color", "length(\"Color\") = 7 AND substr(\"Color\", 1, 1) = '#' AND substr(\"Color\", 2) NOT GLOB '*[^0-9A-Fa-f]*'");
+
+                            t.HasCheckConstraint("CK_TagConfigurations_Name", "length(\"Name\") BETWEEN 1 AND 100 AND \"Name\" = trim(\"Name\")");
+
+                            t.HasCheckConstraint("CK_TagConfigurations_SortOrder", "\"SortOrder\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("PrKanban.Models.Task", b =>
                 {
                     b.Property<string>("Id")
@@ -1010,6 +1072,21 @@ namespace PrKanban.Migrations
                     b.HasOne("PrKanban.Models.Project", null)
                         .WithOne("Details")
                         .HasForeignKey("PrKanban.Models.ProjectDetails", "ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PrKanban.Models.ProjectMembership", b =>
+                {
+                    b.HasOne("PrKanban.Models.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PrKanban.Models.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

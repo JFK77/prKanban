@@ -2,14 +2,112 @@
 
 ASP.NET Core 10 application using SQLite and ASP.NET Core Identity. The backend
 also serves the frontend from `wwwroot`.
+The main page's custom styles are in `wwwroot/board.css`, the admin page's
+styles are in `wwwroot/admin.css`, and the main page's HTML-safety helpers are
+in `wwwroot/html-safety.js`; time input helpers are in
+`wwwroot/hours.mjs` (including smart clock and duration parsing), task
+normalization is in `wwwroot/task-normalization.mjs`,
+and the weekly conflict dialog is in `wwwroot/day-conflict-dialog.mjs`.
+Weekly labels and booking comments use ISO 8601 calendar weeks.
+Application logic is still largely in `wwwroot/board.js`. The
+synchronous `wwwroot/theme.js` initializes the theme before the page body is
+rendered; `wwwroot/login-modal.js` runs before the main module.
+
+The checked-in local Tailwind, Font Awesome, jsPDF and AutoTable assets are
+generated from pinned dependencies in `Backend/PrKanban.FrontendAssets`, with
+their licenses alongside them. After changing frontend markup or dependencies,
+use Node.js 24 and run `npm ci` followed by `npm run build` in that directory.
+`npm run check` rebuilds in a temporary directory and fails if any generated
+asset is missing or differs. Install the browser-test dependencies as well,
+restore the local .NET tools with `dotnet tool restore`, then run
+`.\run-checks.ps1` from the repository root for the current checks. Fresh and
+synthetic historical databases are exercised; actual older databases still need
+an authorized upgrade and restore test.
 
 ## Local development
 
 See the [repository README](../../README.md) for startup and database
 configuration. Migrations are applied at startup; do not create a new initial
-migration when setting up an existing checkout.
+migration when setting up an existing checkout. The baseline rejects missing
+history and some incompatible schemas; it cannot establish that all real legacy
+databases are safe to upgrade. See [Known Bugs](../../KNOWN_BUGS.md).
+
+Application-managed writable SQLite connections enable WAL and a 15-second
+`busy_timeout` when opened. The default connection string includes
+`Default Timeout=15`; any environment or deployment override must include it too.
+EF Core's read-only existence probe does not change the journal mode, and
+connections opened outside the application's configured DbContext, including the
+design-time factory and already-open externally supplied connections, do not get
+this interceptor. SQLite's busy handler and provider command timeout interact;
+they do not guarantee an exact request duration.
+
+WAL requires local storage and directory permissions for SQLite sidecar files.
+Do not copy a live database file by itself: use a consistent SQLite online backup
+or stop all writers and follow the backup procedure. Check restore and deployment
+on an isolated copy before enabling this change in production.
 
 The API is available at `http://localhost:5000` with the `http` launch profile.
+Swagger UI and its document are available only in Development. In Production,
+unhandled exceptions before the response starts return generic Problem Details
+without exception details; the server logs the underlying error.
+Responses also set `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: SAMEORIGIN`, and `Referrer-Policy: strict-origin-when-cross-origin`.
+Embedding the app in a frame on another origin is therefore not supported.
+
+For TLS termination at a reverse proxy, forwarding is opt-in. Configure exact
+trusted proxy IP addresses as `ReverseProxy:TrustedProxies:0`,
+`ReverseProxy:TrustedProxies:1`, etc. (environment variables use
+`ReverseProxy__TrustedProxies__0`). Only `X-Forwarded-Proto` is processed, for
+one hop; forwarded client addresses and hosts are not enabled. The proxy must
+replace any client-supplied forwarded headers. Invalid IP addresses prevent
+startup; do not list untrusted clients or networks. Verify the actual remote
+address, IIS integration, HTTPS redirects and cookie flags in staging before
+deployment. Without configured addresses this application does not explicitly
+enable forwarded-header middleware; hosting middleware may still apply its own
+settings.
+
+The localhost development CORS policy is enabled only in Development.
+Production clients must use the app's same origin; cross-origin clients require
+an explicitly reviewed deployment change rather than the development policy.
+
+### Deployment smoke (explicitly approved target only)
+
+Use the approved HTTPS URL and a dedicated active test account with access to
+test data. Verify the certificate and final origin, load the login page, sign
+in through the UI, and check that `/api/v1/auth/user` and `/api/v1/tasks`
+return 200 and show the expected test account/data. Check that the application
+cookie is Secure and HttpOnly and that the browser reports no mixed content;
+then sign out. Do not create, edit or delete business data, and do not record
+credentials or returned task content in logs. A failed check is not a pass.
+Login is not strictly read-only: it updates `LastLoginAt`, and failed attempts
+may trigger account lockout. Production requires separate operational approval.
+These deployment checks are not part of `run-checks.ps1`.
+
+All API requests other than GET, HEAD and OPTIONS require an ASP.NET Core
+antiforgery token, including login, logout and multipart uploads. Same-origin
+clients first GET `/api/v1/auth/antiforgery`, retain its HttpOnly cookie and send
+the returned `requestToken` in the `X-CSRF-TOKEN` header. Tokens are bound to
+the current authenticated identity: obtain a new one after login or logout.
+Missing or invalid tokens receive HTTP 400. Existing third-party write clients
+must be updated; this is an intentional API compatibility change. The bundled
+frontend obtains a fresh token before each write.
+
+Time-entry APIs require the Admin or User role for reads and writes, including
+period locking. Accounts without either role can no longer access these routes;
+the future guest and project-membership permissions are not yet implemented.
+
+Online SQLite backup is disabled until `Backups:Directory` (environment variable
+`Backups__Directory`) names an existing absolute directory outside `wwwroot` with
+no symbolic-link or junction components. Restrict its OS permissions to the app
+identity and authorized backup operators; it must not be exposed by IIS or any
+other web server. An authenticated Admin can POST
+`/api/v1/admin/database/backups` with a valid antiforgery token. The app creates
+a uniquely named SQLite backup there and returns only its filename and creation
+time. Only one backup can run per application process; another request receives
+409. A missing or invalid configuration returns 503. The application does not
+schedule, encrypt, remove or manage retention of backups. Back up application
+configuration and Data Protection keys separately and verify restores on an
+isolated system. Multiple app processes require external coordination.
 
 WIP limits can be configured by clicking a column or subcolumn count. Main-board
 Doing and Done lanes and each project board's columns or sublanes have separate
@@ -48,8 +146,29 @@ after migration, particularly when more than one browser was used.
 - `DELETE /api/v1/task-types?name=...` - Delete an unused definition (Admin)
 - `POST /api/v1/task-types/import` - Import browser-local definitions (Admin)
 
-Tags remain in browser local storage; the current backend has no board-config
-endpoint.
+Tag names and colors are shared through `/api/v1/tags`. Admins manage them in
+Administration; Admins and Users can read them. Used tags cannot be renamed or
+deleted until their task assignments are removed. Unknown task tags remain
+visible and are retained when tasks are edited. If the API is unavailable, the
+board shows an error rather than silently using local configuration.
+
+An administrator can inspect and explicitly import the current browser's old
+`kanban_tagsConfig` in Administration. Existing shared definitions are never
+overwritten: a differing name, color or order causes a 409 and aborts the whole
+import. Local data is not deleted. Review each browser separately. Admins can
+also inspect each historical `BoardConfigs.TagsConfigJson` source as its original
+text and preview valid name/color definitions in Administration. Selected
+definitions are imported only after confirmation, with the same atomic conflict
+check; malformed or unsupported sources cannot be imported. Original data is
+never deleted. If the import succeeds but the shared list cannot be reloaded,
+the UI reports the partial success and blocks further imports until page reload.
+
+- `GET /api/v1/tags` - Read shared definitions
+- `GET /api/v1/tags/legacy-sources` - Inspect historical database sources (Admin)
+- `POST /api/v1/tags` - Create a definition (Admin)
+- `PUT /api/v1/tags?name=...` - Update or rename an unused tag (Admin)
+- `DELETE /api/v1/tags?name=...` - Delete an unused tag (Admin)
+- `POST /api/v1/tags/import` - Import without overwriting conflicts (Admin)
 
 The four board columns can be collapsed independently using their side tabs.
 Their open/closed state is shared across all visible swimlanes and is retained
@@ -78,10 +197,17 @@ failures and deletions.
 ## 📚 IMPLEMENTED ENDPOINTS
 
 ### Authentication (AuthController)
-- ✅ `POST /api/v1/auth/register` - Create new user
+- `POST /api/v1/auth/register` - Public registration is disabled (403 for valid requests)
 - ✅ `POST /api/v1/auth/login` - Authenticate user
 - ✅ `POST /api/v1/auth/logout` - End session
 - ✅ `GET /api/v1/auth/user` - Get current user info
+
+Authenticated requests reload local Identity roles before authorization. A role
+change therefore applies on the next request even to an existing login cookie;
+requests already in progress are not interrupted. The database must remain
+available for this check.
+An HTTP 401 means the browser is signed out; other current-user failures are
+reported rather than silently treated as a successful logout.
 
 ### Tasks (TasksController)
 - ✅ `GET /api/v1/tasks` - List all tasks visible to Admin and User roles (with filtering)
@@ -97,6 +223,16 @@ Admin and User accounts can view, edit, move, archive, restore and delete any
 task. "Assigned to" identifies the person responsible for a task; it does not
 control permissions. Other roles, including a future Customer role, do not have
 task API access unless explicitly authorized.
+
+Tasks are no longer cached in browser localStorage or displayed from a stale
+cache when loading fails. Existing `kanban_tasks` entries are left untouched to
+avoid deleting potentially unsynchronized legacy data; after reviewing and
+backing up anything needed, users can remove them from their browser storage.
+These old entries may still contain sensitive information until removed.
+
+Task descriptions and comment bodies are sanitized on write and when returned
+by the API, including older stored content. Read-time sanitization does not
+alter the stored database values.
 
 The task actions menu is available on Kanban cards, List and Table rows, and
 the task editor. Move destinations follow the selected main or project board;
@@ -130,6 +266,8 @@ Comment HTML is sanitized server-side and comments are deleted with their task.
 Attachment contents are stored as SQLite BLOBs. Admins and Users can read,
 upload and delete attachments on any task. Task descriptions are sanitized on the server and support
 basic formatting, lists, links, and PNG/JPEG/GIF/WebP inline images.
+Uploads with a declared length that differs from their content are rejected;
+the service reads no more than one byte beyond the declared length.
 Select an image and drag a resize handle to change its width while preserving
 its aspect ratio. The size is saved with the task description.
 
@@ -291,17 +429,11 @@ for backup guidance.
 
 ## 📖 TESTING THE API
 
-### 1. Register a New User
-```bash
-curl -X POST http://localhost:5000/api/v1/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "test@example.com",
-    "password": "SecurePass123",
-    "confirmPassword": "SecurePass123",
-    "fullName": "Test User"
-  }'
-```
+### 1. Obtain an Account
+
+Public registration is disabled. An existing administrator creates accounts in
+Administration. For recovery when no active administrator exists, see the
+[IIS handover](../../ADMIN_HANDOVER.md).
 
 ### 2. Login
 ```bash
@@ -323,13 +455,22 @@ curl -X GET "http://localhost:5000/api/v1/tasks?column=todo" \
 
 ---
 
-## 🧪 FRONTEND TESTS
+## 🧪 AUTOMATED CHECKS
 
-With Node.js 24, run the existing tests from the repository root:
+Install .NET 10 and use Node.js 24. Restore the project-local EF CLI with
+`dotnet tool restore`. Set up the browser tests as described in the
+[browser test README](../PrKanban.BrowserTests/README.md). From the repository root, run:
 
 ```powershell
-node --test Backend\PrKanban.Backend\tests\*.test.mjs
+.\run-checks.ps1
 ```
+
+This builds the backend and runs the .NET tests, Node tests, upload security checks,
+and browser regression tests. The main integration and browser suites start from
+empty temporary databases and apply the actual migrations. Isolated tests also
+upgrade and restore a synthetic historical state with an attachment BLOB. A
+separate settings test still uses a synthetic ledger; real historical databases
+and deployment remain unverified.
 
 ---
 
