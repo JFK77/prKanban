@@ -7,6 +7,8 @@ const fields = document.getElementById('fields');
 const status = document.getElementById('status');
 let data = { customers: [], projects: [], deliverables: [] };
 let treeTasks = [];
+let assignees = [];
+let assigneesAvailable = false;
 const expandedNodes = new Map();
 let hierarchyLoaded = false;
 let admin = false;
@@ -27,6 +29,58 @@ function message(text, error = false) {
     status.textContent = text;
     status.classList.toggle('text-red-700', error);
     status.classList.toggle('text-green-700', !error);
+}
+
+function renderDefaultAssigneeOptions(selectedId = null) {
+    const select = form.elements.defaultAssigneeId;
+    if (!select) return;
+    select.replaceChildren();
+    const notAssigned = document.documentElement.lang === 'en' ? 'Not Assigned' : 'Nicht zugewiesen';
+    select.add(new Option(notAssigned, ''));
+    const counts = new Map();
+    for (const assignee of assignees)
+        counts.set(assignee.name, (counts.get(assignee.name) || 0) + 1);
+    const prefixes = new Map();
+    for (const assignee of assignees) {
+        const key = `${assignee.name}\0${assignee.id.slice(0, 8)}`;
+        prefixes.set(key, (prefixes.get(key) || 0) + 1);
+    }
+    for (const assignee of assignees) {
+        if (!assignee.active && assignee.id !== selectedId) continue;
+        const prefix = assignee.id.slice(0, 8);
+        const label = counts.get(assignee.name) > 1
+            ? `${assignee.name} (${prefix}${prefixes.get(`${assignee.name}\0${prefix}`) > 1
+                ? `…${assignee.id.slice(8)}` : ''})` : assignee.name;
+        const option = new Option(label, assignee.id);
+        option.disabled = !assignee.active;
+        select.add(option);
+    }
+    if (selectedId && !assignees.some(assignee => assignee.id === selectedId)) {
+        const unavailable = new Option(selectedId, selectedId);
+        unavailable.disabled = true;
+        select.add(unavailable);
+    }
+    select.value = selectedId || '';
+    select.disabled = !assigneesAvailable;
+    const error = document.getElementById('hierarchy-default-assignee-error');
+    error.hidden = assigneesAvailable;
+    error.textContent = assigneesAvailable ? '' : (document.documentElement.lang === 'en'
+        ? 'Assignees could not be loaded. The project default cannot be changed.'
+        : 'Zugewiesene Personen konnten nicht geladen werden. Die Standard-Zuweisung kann nicht geändert werden.');
+}
+
+async function loadAssignees() {
+    assigneesAvailable = false;
+    assignees = [];
+    renderDefaultAssigneeOptions();
+    try {
+        const response = await window.AssigneeAPI.getAssignees();
+        assignees = response;
+        assigneesAvailable = true;
+    } catch (error) {
+        console.error('Could not load assignees for hierarchy editor:', error);
+    }
+    renderDefaultAssigneeOptions();
 }
 
 async function request(path, options = {}) {
@@ -581,8 +635,9 @@ function select(kind, item = null, parentId = '') {
         parent.value = item?.customerId || item?.projectId || parentId;
         document.getElementById('parent-label').textContent = kind === 'projects' ? t('hierarchy.customer', 'Kunde') : t('hierarchy.project', 'Projekt');
     }
-    for (const name of ['debitorNo','crmUrl','crmLink','shortKey','internalOrderNumber','customerOrderNumber','defaultAssignee'])
+    for (const name of ['debitorNo','crmUrl','crmLink','shortKey','internalOrderNumber','customerOrderNumber'])
         form.elements[name].value = item?.[name] || '';
+    renderDefaultAssigneeOptions(item?.defaultAssigneeId || null);
     form.elements.shortKey.required = kind === 'projects';
     form.elements.shortKey.readOnly = !!item?.shortKey;
     deliverableTaskEstimateHours = item?.taskEstimateHours ?? 0;
@@ -763,7 +818,13 @@ form.addEventListener('submit', async event => {
     if (kind === 'customers') copy(['debitorNo', 'crmUrl']);
     if (kind === 'projects') {
         body.customerId = form.elements.parent.value;
-        copy(['shortKey','crmLink','crmUrl','internalOrderNumber','customerOrderNumber','defaultAssignee']);
+        copy(['shortKey','crmLink','crmUrl','internalOrderNumber','customerOrderNumber']);
+        if (assigneesAvailable) {
+            const defaultAssigneeId = form.elements.defaultAssigneeId.value || null;
+            const currentDefaultAssigneeId = data.projects.find(project => project.id === id)?.defaultAssigneeId || null;
+            if (!id || defaultAssigneeId !== currentDefaultAssigneeId)
+                body.defaultAssigneeId = defaultAssigneeId;
+        }
     }
     if (kind === 'deliverables') {
         body.projectId = form.elements.parent.value;
@@ -811,8 +872,12 @@ form.addEventListener('submit', async event => {
     } finally { submit.disabled = false; saving = false; }
 });
 
-window.addEventListener('languagechange', () => { renderTree(); });
+window.addEventListener('languagechange', () => {
+    renderTree();
+    renderDefaultAssigneeOptions(form.elements.defaultAssigneeId.value || null);
+});
 window.addEventListener('tasktypecolorschanged', () => { renderTree(); });
+form.elements.defaultAssigneeId.addEventListener('change', () => { dirty = true; });
 
 function activate() {
     if (activationPromise) return activationPromise;
@@ -840,7 +905,9 @@ async function loadHierarchy() {
         admin = !!current.data?.isAdmin;
         canRearrange = true;
         document.getElementById('new-customer').classList.toggle('hidden', !admin);
-        const [nextData, nextTasks] = await Promise.all([request('hierarchy'), loadTreeTasks()]);
+        const [, nextData, nextTasks] = await Promise.all([
+            loadAssignees(), request('hierarchy'), loadTreeTasks()
+        ]);
         if (requestId !== activation) return;
         data = nextData;
         treeTasks = nextTasks;

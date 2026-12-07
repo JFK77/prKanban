@@ -33,19 +33,22 @@ test('uses project columns and retains tasks without a project position', () => 
     ]);
 });
 
-test('groups by assignee and type without losing unassigned tasks', () => {
+test('groups assignees by ID, preserving same-name users and unassigned tasks', () => {
     const tasks = [
-        { id: '1', owner: 'Zoe', taskType: 'Bug' },
-        { id: '2', owner: 'Anna', taskType: 'Task' },
-        { id: '3', owner: null, taskType: 'Bug' }
+        { id: '1', assigneeId: 'z1', owner: 'Zoe', taskType: 'Bug' },
+        { id: '2', assigneeId: 'a1', owner: 'Anna', taskType: 'Task' },
+        { id: '3', assigneeId: 'a2', owner: 'Anna', taskType: 'Task' },
+        { id: '4', assigneeId: null, owner: null, taskType: 'Bug' }
     ];
-    const group = field => groupTasksForTable(tasks, [], false, key => key, 'Unassigned', field);
+    const group = field => groupTasksForTable(tasks, [], false, key => key, 'Unassigned', field,
+        task => task.owner || 'Not Assigned');
     assert.deepEqual(group('owner').map(item => [item.label, item.tasks.map(task => task.id)]), [
-        ['Anna', ['2']], ['Unassigned', ['3']], ['Zoe', ['1']]
+        ['Anna', ['2']], ['Anna', ['3']], ['Not Assigned', ['4']], ['Zoe', ['1']]
     ]);
     assert.deepEqual(group('taskType').map(item => [item.label, item.tasks.map(task => task.id)]), [
-        ['Bug', ['1', '3']], ['Task', ['2']]
+        ['Bug', ['1', '4']], ['Task', ['2', '3']]
     ]);
+    assert.deepEqual(group('owner').map(item => item.key), ['a1', 'a2', null, 'z1']);
 });
 
 test('groups projects and deliverables by ID even when names are identical', () => {

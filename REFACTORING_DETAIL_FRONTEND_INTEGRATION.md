@@ -75,9 +75,9 @@ Schema-Rollback ohne Datenverträglichkeitsprüfung.
 neue Migration, Tag-API/Service, `wwwroot/index.html`/Admin-Oberfläche und Tests.
 
 **Teilstand:** `TagConfigurations` und `/api/v1/tags` sind implementiert; Admins
-verwalten gemeinsame Definitionen, Admin/User lesen sie. Der Browser zeigt lokale
-Definitionen mit Konflikten zur gemeinsamen Konfiguration und importiert erst nach
-Bestätigung; ein Konflikt verwirft den gesamten Import, lokale Daten bleiben erhalten.
+verwalten gemeinsame Definitionen, Admin/User lesen sie. Der Import browserlokaler
+Tags und Task-Typen wurde auf Wunsch entfernt; vorhandene Browserdaten bleiben
+unangetastet und werden nicht verwendet.
 Unbekannte Task-Tags bleiben sichtbar und beim Speichern erhalten. API-Ausfälle
 werden angezeigt, nicht durch lokale Konfiguration verdeckt. Das Umbenennen oder
 Löschen verwendeter Tags wird bewusst mit 409 abgewiesen, statt wie früher
@@ -99,17 +99,16 @@ bleiben ungeprüft.
 2. `TagConfigurations` mit validiertem Namen/Farbe und eindeutigem Vergleich definieren;
    Migrations- und API-Vertrag einschließlich Fehlern und Verwaltungsberechtigungen
    festlegen. Tasks dürfen durch Schemaänderung ihre Tags nicht verlieren.
-3. UI auf gemeinsame Tag-API umstellen. Den einmaligen Import vorhandener localStorage-
-   Daten explizit und administrativ kontrolliert anbieten: Quelle anzeigen, Unterschiede
-   und Konflikte mehrerer Browser sichtbar machen, keinen automatischen Last-Writer-Wins-
-   Import. Keine lokalen Daten löschen, bevor Import überprüft und bestätigt ist.
+3. UI auf gemeinsame Tag-API umstellen. Browserlokale Konfigurationen nicht importieren;
+   vorhandene Einträge nicht automatisch löschen. Der getrennte, kontrollierte Import
+   historischer Datenbankquellen bleibt erhalten.
 4. Leere Datenbank, fehlende API, Offline-/Fehlerzustand und bestehende unbekannte
    Task-Tags behandeln; kein stiller Erfolg bei fehlgeschlagenem Speichern.
 
 **Akzeptanz:** Zwei Clients sehen nach Refresh dieselbe Konfiguration; Konflikte und
 ungültige Werte werden explizit behandelt; Task-Tags bleiben erhalten.
-**Prüfung:** Migration, API-/Autorisierungstests, zwei isolierte Browser mit
-abweichendem localStorage, Import wiederholen/Konflikt, Fehlerzustände und Browser-Suite.
+**Prüfung:** Migration, API-/Autorisierungstests, ignorierte Browserdaten,
+Datenbankimport wiederholen/Konflikt, Fehlerzustände und Browser-Suite.
 **Rückfall:** DB- und Browserkonfiguration erhalten, alte UI nur mit dokumentierter
 Synchronisationslücke reaktivieren; keine importierten Daten ohne Backup löschen.
 

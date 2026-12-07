@@ -3,6 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHoursInput, formatHoursValue, parseTableHoursInput } from '../wwwroot/hours.mjs';
+import { assigneeLabel, assigneeOptions } from '../wwwroot/assignee-options.mjs';
 
 const html = await readFile(new URL('../wwwroot/board.js', import.meta.url), 'utf8');
 const start = html.indexOf('        function renderTableBulkToolbar()');
@@ -11,7 +12,7 @@ assert.ok(start >= 0 && end > start);
 const code = html.slice(start, end) +
     '\nwindow.renderToolbar = renderTableBulkToolbar; window.applyBulk = applyTableBulk;';
 
-function harness(initial, failureId = null) {
+function harness(initial, failureId = null, assigneeDirectory = []) {
     class Element {
         constructor() {
             this.children = []; this.listeners = {}; this.attributes = {}; this.hidden = false;
@@ -55,7 +56,9 @@ function harness(initial, failureId = null) {
     };
     runInNewContext(code, {
         window, document, parseHoursInput, formatHoursValue, parseTableHoursInput,
-        selectedTableTasks: selected, tasks, owners: [], workflowPaths: {}, tagsConfig: {},
+        selectedTableTasks: selected, tasks, assignees: assigneeDirectory, assigneesAvailable: true,
+        assigneeLabel: (users, id, label) => assigneeLabel(users, id, label),
+        assigneeOptions, workflowPaths: {}, tagsConfig: {},
         tableBulkBusy: false, tableInlineBusy: false, taskDataStatus: 'ready',
         tableUserId: () => 'user', activeProjectBoardId: '', ensureAuthenticatedOrToast: () => true,
         closeTableBulkFlyouts() {}, renderBoard() {}, normalizeTaskFromAPI: value => value,
@@ -131,4 +134,18 @@ test('duration input does not silently lose values from complex expressions', as
     search.listeners.input();
     await options.children[0].children[0].click();
     assert.deepEqual(JSON.parse(JSON.stringify(h.calls)), [['t1', { estimatedHours: 14.5 }]]);
+});
+
+test('bulk assignment sends the selected system user ID, not a display name', async () => {
+    const h = harness(
+        [{ assigneeId: null, owner: null }, { assigneeId: null, owner: null }],
+        null,
+        [{ id: 'user-id', name: 'Same Name', active: true }]
+    );
+    const { options } = h.menu('Zugewiesen an');
+    await options.children[1].children[0].click();
+    assert.deepEqual(JSON.parse(JSON.stringify(h.calls)), [
+        ['t1', { assigneeId: 'user-id' }],
+        ['t2', { assigneeId: 'user-id' }]
+    ]);
 });

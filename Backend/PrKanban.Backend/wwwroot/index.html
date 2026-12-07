@@ -6,15 +6,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title data-i18n="board.pageTitle">Dynamic Multi-Level Kanban Board</title>
-    <link rel="stylesheet" href="/assets/tailwind.css?v=4">
+    <link rel="stylesheet" href="/assets/tailwind.css?v=6">
     <script src="theme.js?v=1"></script>
     <!-- FontAwesome for icons -->
     <link rel="stylesheet" href="/assets/fontawesome/css/all.min.css?v=1">
     <!-- API Client (must load before other scripts) -->
-    <script src="api-client.js?v=auth-3"></script>
+    <script src="api-client.js?v=auth-5"></script>
     <script src="i18n.js?v=csrf-1" defer></script>
     <link rel="stylesheet" href="hierarchy.css?v=table-inline-1">
-    <script src="hierarchy.js?v=csrf-1" defer></script>
+    <script src="hierarchy.js?v=assignee-1" defer></script>
     <script src="view-tabs.js?v=deep-links-1" defer></script>
     <script>
         // Initialization callback that module script will call
@@ -281,11 +281,8 @@
         <span data-i18n="wip.legacyNotice">Bisherige lokale WIP-Limits werden nicht automatisch übernommen. Bitte prüfen und erneut einstellen.</span>
         <button id="wip-legacy-dismiss" type="button" class="font-semibold underline" data-i18n="common.close">Schließen</button>
     </div>
-    <div id="tags-legacy-notice" role="status" class="hidden items-center justify-between gap-3 bg-amber-100 px-4 py-2 text-sm text-amber-900 dark:bg-amber-900 dark:text-amber-100">
-        <span data-i18n="tags.legacyNotice">Lokale Tags werden nicht automatisch verwendet. Ein Administrator kann sie in diesem Browser prüfen und importieren.</span>
-        <button id="tags-legacy-dismiss" type="button" class="font-semibold underline" data-i18n="common.close">Schließen</button>
-    </div>
     <div id="tags-unavailable-notice" role="alert" class="hidden bg-amber-100 px-4 py-2 text-sm text-amber-900 dark:bg-amber-900 dark:text-amber-100" data-i18n="tags.unavailable">Gemeinsame Tags sind nicht verfügbar. Bestehende Task-Tags bleiben erhalten; bitte erneut laden.</div>
+    <div id="assignees-unavailable-notice" role="alert" hidden class="bg-amber-100 px-4 py-2 text-sm text-amber-900 dark:bg-amber-900 dark:text-amber-100"></div>
 
     <!-- Board Area -->
     <section id="kanban-panel" role="tabpanel" aria-labelledby="tab-kanban" class="board-area flex flex-1 overflow-hidden">
@@ -358,16 +355,8 @@
                             </select>
                         </div>
                         <div>
-                        <label data-i18n="board.owner" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Zugewiesen an</label>
-                        <div id="modal-owner-container" class="combobox-container">
-                            <div class="relative">
-                                <input type="text" id="modal-owner" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="owner-custom-dropdown" required placeholder="Person auswählen oder neu erstellen" data-i18n-placeholder="task.ownerPlaceholder" class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
-                                <div id="owner-dropdown-arrow" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white cursor-pointer">
-                                    <i class="fa-solid fa-chevron-down text-xs"></i>
-                                </div>
-                            </div>
-                            <div id="owner-custom-dropdown" role="listbox" class="combobox-dropdown hidden dark:bg-slate-800 dark:border-slate-700"></div>
-                        </div>
+                            <label for="modal-assigneeId" data-i18n="board.owner" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Zugewiesen an</label>
+                            <select id="modal-assigneeId" class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
                         </div>
                     </div>
                     <details id="task-hierarchy-section" class="rounded-lg border border-slate-300 dark:border-slate-700">
@@ -842,7 +831,8 @@
                             <label data-for="projects" class="block text-sm"><span data-i18n="hierarchy.crmLink">CRM Link</span><input name="crmLink" type="url" pattern="https?://.+" maxlength="2000" class="hierarchy-input"></label>
                             <label data-for="projects" class="block text-sm"><span data-i18n="hierarchy.internalOrder">Interne Projektauftragsnummer</span><input name="internalOrderNumber" maxlength="100" class="hierarchy-input"></label>
                             <label data-for="projects" class="block text-sm"><span data-i18n="hierarchy.customerOrder">Kundenauftragsnummer</span><input name="customerOrderNumber" maxlength="100" class="hierarchy-input"></label>
-                            <label data-for="projects" class="block text-sm"><span data-i18n="hierarchy.defaultAssignee">Standard-Zuweisung</span><input name="defaultAssignee" maxlength="256" class="hierarchy-input"></label>
+                            <label data-for="projects" class="block text-sm"><span data-i18n="hierarchy.defaultAssignee">Standard-Zuweisung</span><select name="defaultAssigneeId" class="hierarchy-input"></select></label>
+                            <p id="hierarchy-default-assignee-error" data-for="projects" role="alert" hidden class="text-sm text-red-700 dark:text-red-300"></p>
                             <button id="save" type="submit" data-i18n="common.save" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white">Speichern</button>
                         </fieldset>
                     </section>
@@ -1015,7 +1005,7 @@
     <script src="login-modal.js?v=3"></script>
 
 
-    <script type="module" src="board.js?v=10"></script>
+    <script type="module" src="board.js?v=12"></script>
 
     <!-- LOGIN MODAL DIALOG -->
     <div id="login-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">

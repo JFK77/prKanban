@@ -22,8 +22,6 @@ test('task-type client shares definitions and safely encodes names', async () =>
     assert.equal(calls[1].url, '/api/v1/task-types?name=A%2FB');
     assert.equal(calls[1].options.method, 'PUT');
     assert.equal(calls[1].options.credentials, 'include');
-    await window.TaskTypeAPI.importTypes([{ name: 'C' }]);
-    assert.deepEqual(JSON.parse(calls[2].options.body), { types: [{ name: 'C' }] });
 });
 
 test('task-type client reports API and malformed response errors', async () => {
@@ -36,4 +34,26 @@ test('task-type client reports API and malformed response errors', async () => {
     await assert.rejects(window.TaskTypeAPI.remove('A'), error => error.code === 'InUse');
     response = { ok: true, json: async () => ({}) };
     await assert.rejects(window.TaskTypeAPI.getTypes(), /Invalid task types response/);
+});
+
+test('assignee client reads the authoritative ID-keyed directory and rejects invalid identities', async () => {
+    const calls = [];
+    let response = { ok: true, json: async () => [{ id: 'user-1', name: 'Owner', active: true }] };
+    const window = {};
+    const context = {
+        window,
+        fetch: async (url, options) => {
+            calls.push({ url, options });
+            return response;
+        }
+    };
+    runInNewContext(source, context);
+    window.apiFetch = context.fetch;
+    assert.deepEqual(await window.AssigneeAPI.getAssignees(), [
+        { id: 'user-1', name: 'Owner', active: true }
+    ]);
+    assert.equal(calls[0].url, '/api/v1/assignees');
+    assert.equal(calls[0].options.credentials, 'include');
+    response = { ok: true, json: async () => [{ id: 'user-1', name: 'Owner', active: 'yes' }] };
+    await assert.rejects(window.AssigneeAPI.getAssignees(), /Invalid assignee list/);
 });

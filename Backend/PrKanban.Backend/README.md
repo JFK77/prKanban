@@ -96,6 +96,25 @@ Time-entry APIs require the Admin or User role for reads and writes, including
 period locking. Accounts without either role can no longer access these routes;
 the future guest and project-membership permissions are not yet implemented.
 
+Tasks are assigned to system accounts via nullable `assigneeId`; null means
+Not Assigned and does not create an account. `GET /api/v1/assignees` returns
+IDs, names and activation status to Admin and User. Deactivated users remain
+visible on existing assignments but cannot be newly assigned. Assignment does
+not grant permissions, and `userId` remains the task creator. An omitted
+`assigneeId` on creation uses the project `defaultAssigneeId`; an explicit
+null overrides it. On updates, omission preserves the assignment and null
+clears it. Legacy `owner` write/filter parameters and `defaultAssignee` writes
+are rejected; API clients must use IDs. Responses retain `owner` as the current
+display name.
+
+The assignment migration preserves the historical task Owner and project
+DefaultAssignee text in the database. It associates an exact, uniquely matching
+full name with the corresponding account, except for unassigned placeholders;
+unknown and duplicate names remain unassigned. A matching name is not proof of
+identity: review migrated assignments against the preserved values before
+relying on them. A deactivated project default must be replaced or explicitly
+overridden when creating a task.
+
 Online SQLite backup is disabled until `Backups:Directory` (environment variable
 `Backups__Directory`) names an existing absolute directory outside `wwwroot` with
 no symbolic-link or junction components. Restrict its OS permissions to the app
@@ -133,18 +152,13 @@ its tasks first. Deleting a type never deletes tasks.
 
 The migration retains every existing task type, using a neutral color and full
 workflow when no shared configuration exists, and supplies the original default
-types. Browser-local configurations are not imported automatically because
-browsers can disagree. An administrator can use **Import local task types** in
-Administration on the relevant browser: after confirmation, matching shared
-colors and workflows are overwritten and new types are added; other types and
-tasks are retained. The local data is not deleted. Review workflows and colors
-after migration, particularly when more than one browser was used.
+types. Browser-local task-type configurations are no longer read or imported;
+any existing browser storage entries are left untouched.
 
 - `GET /api/v1/task-types` - Read shared definitions
 - `POST /api/v1/task-types` - Create a definition (Admin)
 - `PUT /api/v1/task-types?name=...` - Update or rename a definition (Admin)
 - `DELETE /api/v1/task-types?name=...` - Delete an unused definition (Admin)
-- `POST /api/v1/task-types/import` - Import browser-local definitions (Admin)
 
 Tag names and colors are shared through `/api/v1/tags`. Admins manage them in
 Administration; Admins and Users can read them. Used tags cannot be renamed or
@@ -152,14 +166,13 @@ deleted until their task assignments are removed. Unknown task tags remain
 visible and are retained when tasks are edited. If the API is unavailable, the
 board shows an error rather than silently using local configuration.
 
-An administrator can inspect and explicitly import the current browser's old
-`kanban_tagsConfig` in Administration. Existing shared definitions are never
-overwritten: a differing name, color or order causes a 409 and aborts the whole
-import. Local data is not deleted. Review each browser separately. Admins can
-also inspect each historical `BoardConfigs.TagsConfigJson` source as its original
+Browser-local tag configurations are no longer read or imported; existing
+browser storage entries are left untouched. Admins can still inspect each
+historical `BoardConfigs.TagsConfigJson` source as its original
 text and preview valid name/color definitions in Administration. Selected
-definitions are imported only after confirmation, with the same atomic conflict
-check; malformed or unsupported sources cannot be imported. Original data is
+definitions are imported only after confirmation; a differing name, color or
+order causes a 409 and aborts the whole import. Malformed or unsupported sources
+cannot be imported. Original data is
 never deleted. If the import succeeds but the shared list cannot be reloaded,
 the UI reports the partial success and blocks further imports until page reload.
 

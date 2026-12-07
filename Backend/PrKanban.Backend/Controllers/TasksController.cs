@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using PrKanban.Data;
 using PrKanban.Models;
 using PrKanban.Services;
@@ -21,17 +22,20 @@ namespace PrKanban.Controllers
         private readonly ILogger<TasksController> _logger;
         private readonly ITaskMoveService _taskMoves;
         private readonly IProjectBoardService _projectBoards;
+        private readonly IAssigneeService _assignees;
 
         public TasksController(
             PrKanbanContext context,
             ILogger<TasksController> logger,
             ITaskMoveService taskMoves,
-            IProjectBoardService projectBoards)
+            IProjectBoardService projectBoards,
+            IAssigneeService assignees)
         {
             _context = context;
             _logger = logger;
             _taskMoves = taskMoves;
             _projectBoards = projectBoards;
+            _assignees = assignees;
         }
 
         /// <summary>Moves a task within the shared board and persists the target lane order.</summary>
@@ -59,10 +63,13 @@ namespace PrKanban.Controllers
             [FromQuery] bool? archived,
             [FromQuery] string? column,
             [FromQuery] string? owner,
+            [FromQuery] string? assigneeId,
             [FromQuery] int skip = 0,
             [FromQuery] int take = 100)
         {
-            var query = _context.Tasks.Include(t => t.User).Include(t => t.Ordering)
+            if (Request.Query.ContainsKey("owner"))
+                return BadRequest(new ProblemDetails { Status = 400, Title = "Use assigneeId instead of owner." });
+            var query = _context.Tasks.Include(t => t.User).Include(t => t.Assignee).Include(t => t.Ordering)
                 .Include(t => t.StatusHistory)
                 .Include(t => t.DeliverableAssignment).ThenInclude(a => a!.Deliverable)
                 .ThenInclude(d => d.Project).ThenInclude(p => p.Customer)
@@ -75,8 +82,10 @@ namespace PrKanban.Controllers
             if (!string.IsNullOrEmpty(column))
                 query = query.Where(t => t.ColumnName == column);
 
-            if (!string.IsNullOrEmpty(owner))
-                query = query.Where(t => t.Owner == owner);
+            if (Request.Query.ContainsKey("assigneeId"))
+                query = string.IsNullOrEmpty(assigneeId)
+                    ? query.Where(t => t.AssigneeId == null)
+                    : query.Where(t => t.AssigneeId == assigneeId);
 
             var total = await query.CountAsync();
             var tasks = await query
@@ -112,6 +121,7 @@ namespace PrKanban.Controllers
         {
             var task = await _context.Tasks
                 .Include(t => t.User)
+                .Include(t => t.Assignee)
                 .Include(t => t.Ordering)
                 .Include(t => t.StatusHistory)
                 .Include(t => t.DeliverableAssignment).ThenInclude(a => a!.Deliverable)
@@ -138,6 +148,8 @@ namespace PrKanban.Controllers
 
             if (string.IsNullOrWhiteSpace(request.Title))
                 return BadRequest(new { success = false, error = new { code = "INVALID_REQUEST", message = "Title is required" } });
+            if (request.HasOwner)
+                return BadRequest(new ProblemDetails { Status = 400, Title = "Use assigneeId instead of owner." });
 
             var deliverable = await _context.Deliverables
                 .Include(d => d.Project).ThenInclude(p => p.Customer)
@@ -147,6 +159,9 @@ namespace PrKanban.Controllers
                 return BadRequest(new { success = false, error = new { code = "INVALID_DELIVERABLE", message = "A valid deliverable is required." } });
             if (string.IsNullOrEmpty(deliverable.Project.Details?.ShortKey))
                 return BadRequest(new { success = false, error = new { code = "MISSING_PROJECT_KEY", message = "Set a project short key before creating tasks." } });
+            var assigneeId = request.HasAssigneeId ? request.AssigneeId : deliverable.Project.Details.DefaultAssigneeId;
+            if (!await _assignees.IsValidAsync(assigneeId, null, cancellationToken))
+                return BadRequest(new ProblemDetails { Status = 400, Title = "The selected assignee is unavailable." });
 
             await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
             await _context.Database.ExecuteSqlInterpolatedAsync(
@@ -189,7 +204,7 @@ namespace PrKanban.Controllers
                 TaskNumber = $"{deliverable.Project.Details.ShortKey}-{taskNumberSequence}",
                 Title = request.Title,
                 TaskType = taskType,
-                Owner = string.IsNullOrWhiteSpace(request.Owner) ? deliverable.Project.Details.DefaultAssignee : request.Owner,
+                AssigneeId = assigneeId,
                 Customer = request.Customer,
                 Description = TaskDescriptionSanitizer.Sanitize(request.Description),
                 ColumnName = masterColumnName,
@@ -229,6 +244,7 @@ namespace PrKanban.Controllers
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             await _context.Entry(task).Reference(t => t.User).LoadAsync(cancellationToken);
+            await _context.Entry(task).Reference(t => t.Assignee).LoadAsync(cancellationToken);
             _logger.LogInformation($"Task {task.Id} created by user {userId}");
 
             return CreatedAtAction(nameof(GetTask), new { id = task.Id }, new { success = true, data = task });
@@ -255,6 +271,10 @@ namespace PrKanban.Controllers
 
             if (task == null)
                 return NotFound(new { success = false, error = new { code = "NOT_FOUND", message = "Task not found" } });
+            if (request.HasOwner)
+                return BadRequest(new ProblemDetails { Status = 400, Title = "Use assigneeId instead of owner." });
+            if (request.HasAssigneeId && !await _assignees.IsValidAsync(request.AssigneeId, task.AssigneeId, cancellationToken))
+                return BadRequest(new ProblemDetails { Status = 400, Title = "The selected assignee is unavailable." });
 
             if (!string.IsNullOrEmpty(request.TaskType) && request.TaskType != task.TaskType &&
                 !await _context.TaskTypeDefinitions.AnyAsync(type => type.Name == request.TaskType, cancellationToken))
@@ -322,8 +342,8 @@ namespace PrKanban.Controllers
                 task.Title = request.Title;
             if (!string.IsNullOrEmpty(request.TaskType))
                 task.TaskType = request.TaskType;
-            if (!string.IsNullOrEmpty(request.Owner))
-                task.Owner = request.Owner;
+            if (request.HasAssigneeId)
+                task.AssigneeId = request.AssigneeId;
             if (!string.IsNullOrEmpty(request.Customer))
                 task.Customer = request.Customer;
             if (request.Description != null)
@@ -367,7 +387,7 @@ namespace PrKanban.Controllers
             await transaction.CommitAsync(cancellationToken);
             
             // Reload the task to get updated values
-            task = await _context.Tasks.Include(t => t.User).Include(t => t.Ordering)
+            task = await _context.Tasks.Include(t => t.User).Include(t => t.Assignee).Include(t => t.Ordering)
                 .Include(t => t.StatusHistory)
                 .Include(t => t.DeliverableAssignment).ThenInclude(a => a!.Deliverable)
                 .ThenInclude(d => d.Project).ThenInclude(p => p.Customer)
@@ -446,6 +466,7 @@ namespace PrKanban.Controllers
                 return Unauthorized();
 
             var task = await _context.Tasks
+                .Include(t => t.Assignee)
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (task == null)
@@ -468,6 +489,7 @@ namespace PrKanban.Controllers
                 return Unauthorized();
 
             var task = await _context.Tasks
+                .Include(t => t.Assignee)
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (task == null)
@@ -495,9 +517,14 @@ namespace PrKanban.Controllers
 
     public class CreateTaskRequest
     {
+        private string? _assigneeId;
+        private string? _owner;
         public string Title { get; set; } = string.Empty;
         public string? TaskType { get; set; }
-        public string? Owner { get; set; }
+        public string? Owner { get => _owner; set { _owner = value; HasOwner = true; } }
+        [JsonIgnore] public bool HasOwner { get; private set; }
+        public string? AssigneeId { get => _assigneeId; set { _assigneeId = value; HasAssigneeId = true; } }
+        [JsonIgnore] public bool HasAssigneeId { get; private set; }
         public string? Customer { get; set; }
         public string? DeliverableId { get; set; }
         public string? Description { get; set; }
@@ -521,9 +548,14 @@ namespace PrKanban.Controllers
 
     public class UpdateTaskRequest
     {
+        private string? _assigneeId;
+        private string? _owner;
         public string? Title { get; set; }
         public string? TaskType { get; set; }
-        public string? Owner { get; set; }
+        public string? Owner { get => _owner; set { _owner = value; HasOwner = true; } }
+        [JsonIgnore] public bool HasOwner { get; private set; }
+        public string? AssigneeId { get => _assigneeId; set { _assigneeId = value; HasAssigneeId = true; } }
+        [JsonIgnore] public bool HasAssigneeId { get; private set; }
         public string? Customer { get; set; }
         public string? DeliverableId { get; set; }
         public string? Description { get; set; }

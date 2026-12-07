@@ -235,7 +235,7 @@ const TaskAPI = {
    * Optional fields:
    *   - description: string
    *   - taskType: string (e.g., 'feature', 'bug')
-   *   - owner: assigned person's name
+   *   - assigneeId: system user ID, or null for an unassigned task
    *   - customer: string
    *   - subColumnName: string
    *   - tags: string[]
@@ -550,7 +550,6 @@ const TaskTypeAPI = {
   create(type) { return this.request('', { method: 'POST', body: JSON.stringify(type) }); },
   update(name, type) { return this.request(`?name=${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(type) }); },
   remove(name) { return this.request(`?name=${encodeURIComponent(name)}`, { method: 'DELETE' }); },
-  importTypes(types) { return this.request('/import', { method: 'POST', body: JSON.stringify({ types }) }); }
 };
 
 const TagAPI = {
@@ -592,6 +591,21 @@ const TagAPI = {
   importTags(configurations) { return this.request('/import', { method: 'POST', body: JSON.stringify({ configurations }) }); }
 };
 
+const AssigneeAPI = {
+  async getAssignees() {
+    const response = await window.apiFetch(`${API_BASE}/assignees`, { credentials: 'include' });
+    if (!response.ok || response.redirected)
+      throw new Error(`Could not load assignees (${response.status})`);
+    const assignees = await response.json();
+    if (!Array.isArray(assignees) || assignees.some(assignee =>
+      !assignee || typeof assignee.id !== 'string' || !assignee.id ||
+      typeof assignee.name !== 'string' || typeof assignee.active !== 'boolean') ||
+      new Set(assignees.map(assignee => assignee.id)).size !== assignees.length)
+      throw new Error('Invalid assignee list response');
+    return assignees;
+  }
+};
+
 /**
  * Export APIs for use in main application
  */
@@ -604,8 +618,9 @@ if (typeof window !== 'undefined') {
   window.TaskTypeAPI = TaskTypeAPI;
   window.TaskCommentAPI = TaskCommentAPI;
   window.TagAPI = TagAPI;
+  window.AssigneeAPI = AssigneeAPI;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { AuthAPI, TaskAPI, ProjectBoardAPI, BoardWipLimitsAPI, TaskTypeAPI, TaskCommentAPI, TagAPI };
+  module.exports = { AuthAPI, TaskAPI, ProjectBoardAPI, BoardWipLimitsAPI, TaskTypeAPI, TaskCommentAPI, TagAPI, AssigneeAPI };
 }

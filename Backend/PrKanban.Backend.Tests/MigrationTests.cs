@@ -179,6 +179,54 @@ public sealed class MigrationTests
     }
 
     [Fact]
+    public async Task AssigneeMigrationMatchesOnlyUniqueNamesAndKeepsLegacyValues()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            await using var db = CreateContext(Path.Combine(directory, "assignees.db"));
+            var previous = db.Database.GetMigrations().Single(id => id.EndsWith("_AddTagConfigurations", StringComparison.Ordinal));
+            await db.GetService<IMigrator>().MigrateAsync(previous);
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO "AspNetUsers" ("Id", "FullName", "CreatedAt", "UpdatedAt", "EmailConfirmed",
+                    "PhoneNumberConfirmed", "TwoFactorEnabled", "LockoutEnabled", "AccessFailedCount")
+                VALUES ('unique', 'Unique Name', '2026-01-01', '2026-01-01', 0, 0, 0, 0, 0),
+                       ('dup1', 'Duplicate', '2026-01-01', '2026-01-01', 0, 0, 0, 0, 0),
+                       ('dup2', 'Duplicate', '2026-01-01', '2026-01-01', 0, 0, 0, 0, 0),
+                       ('placeholder', 'Not Assigned', '2026-01-01', '2026-01-01', 0, 0, 0, 0, 0);
+                INSERT INTO "Tasks" ("Id", "Title", "Owner", "Tags", "TagsJson", "ColumnName", "IsArchived", "UserId", "CreatedAt", "UpdatedAt")
+                VALUES ('one', 'One', 'Unique Name', '[]', '[]', 'ToDo', 0, 'unique', '2026-01-01', '2026-01-01'),
+                       ('two', 'Two', 'Duplicate', '[]', '[]', 'ToDo', 0, 'unique', '2026-01-01', '2026-01-01'),
+                       ('three', 'Three', 'Missing', '[]', '[]', 'ToDo', 0, 'unique', '2026-01-01', '2026-01-01'),
+                       ('four', 'Four', 'Not Assigned', '[]', '[]', 'ToDo', 0, 'unique', '2026-01-01', '2026-01-01');
+                INSERT INTO "Customers" ("Id", "Name") VALUES ('customer', 'Customer');
+                INSERT INTO "Projects" ("Id", "Name", "CustomerId") VALUES ('project', 'Project', 'customer');
+                INSERT INTO "ProjectDetails" ("ProjectId", "DefaultAssignee", "LastTaskNumber")
+                VALUES ('project', 'Unique Name', 0);
+                """);
+            await db.Database.MigrateAsync();
+            var tasks = await db.Tasks.AsNoTracking().ToDictionaryAsync(t => t.Id);
+            Assert.Equal("unique", tasks["one"].AssigneeId);
+            Assert.Equal("Unique Name", tasks["one"].LegacyOwner);
+            Assert.Null(tasks["two"].AssigneeId);
+            Assert.Equal("Duplicate", tasks["two"].LegacyOwner);
+            Assert.Null(tasks["three"].AssigneeId);
+            Assert.Equal("Missing", tasks["three"].LegacyOwner);
+            Assert.Null(tasks["four"].AssigneeId);
+            var details = await db.Set<ProjectDetails>().AsNoTracking().SingleAsync();
+            Assert.Equal("unique", details.DefaultAssigneeId);
+            Assert.Equal("Unique Name", details.DefaultAssignee);
+            var invalid = await Assert.ThrowsAsync<SqliteException>(() =>
+                db.Database.ExecuteSqlRawAsync("UPDATE \"Tasks\" SET \"AssigneeId\" = 'missing' WHERE \"Id\" = 'one'"));
+            Assert.Equal(787, invalid.SqliteExtendedErrorCode);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UnknownLegacySchemaFailsWithoutChangingItsData()
     {
         var directory = CreateDirectory();

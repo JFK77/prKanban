@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { filterBoardTasks, getContextTasks } from '../wwwroot/board-filters.mjs';
 
 const noFilters = {
-    selectedFilterOwners: [],
+    selectedFilterAssignees: [],
     selectedFilterCreators: [],
     selectedFilterTypes: [],
     selectedFilterTags: [],
@@ -49,16 +49,17 @@ test('archive and absent archive values retain their strict legacy behavior', ()
 
 test('owner, creator, type and any-selected-tag filters combine with AND', () => {
     const tasks = [
-        { id: 'match', owner: 'A', userId: 'u1', taskType: 'Bug', tags: ['red'] },
-        { id: 'wrong-tag', owner: 'A', userId: 'u1', taskType: 'Bug', tags: ['green'] },
-        { id: 'wrong-type', owner: 'A', userId: 'u1', taskType: 'Task', tags: ['red'] },
-        { id: 'wrong-creator', owner: 'A', userId: 'u2', taskType: 'Bug', tags: ['red'] },
-        { id: 'wrong-owner', owner: '', userId: 'u1', taskType: 'Bug', tags: ['red'] },
-        { id: 'malformed-tags', owner: 'A', userId: 'u1', taskType: 'Bug', tags: null }
+        { id: 'match', assigneeId: 'a1', userId: 'u1', taskType: 'Bug', tags: ['red'] },
+        { id: 'same-name-other-user', assigneeId: 'a2', userId: 'u1', taskType: 'Bug', tags: ['red'] },
+        { id: 'wrong-tag', assigneeId: 'a1', userId: 'u1', taskType: 'Bug', tags: ['green'] },
+        { id: 'wrong-type', assigneeId: 'a1', userId: 'u1', taskType: 'Task', tags: ['red'] },
+        { id: 'wrong-creator', assigneeId: 'a1', userId: 'u2', taskType: 'Bug', tags: ['red'] },
+        { id: 'wrong-owner', assigneeId: null, userId: 'u1', taskType: 'Bug', tags: ['red'] },
+        { id: 'malformed-tags', assigneeId: 'a1', userId: 'u1', taskType: 'Bug', tags: null }
     ];
     const context = { activeProjectBoardId: '', activeCustomerId: '', projectBoardOptions: [] };
     const filters = {
-        selectedFilterOwners: ['A'],
+        selectedFilterAssignees: ['a1'],
         selectedFilterCreators: ['u1'],
         selectedFilterTypes: ['Bug'],
         selectedFilterTags: ['blue', 'red'],
@@ -69,10 +70,10 @@ test('owner, creator, type and any-selected-tag filters combine with AND', () =>
 });
 
 test('empty filter values remain exact matches when explicitly selected', () => {
-    const task = { id: 'empty-owner', owner: '', userId: 'u1', taskType: 'Task', tags: [''] };
+    const task = { id: 'empty-owner', assigneeId: null, userId: 'u1', taskType: 'Task', tags: [''] };
     const context = { activeProjectBoardId: '', activeCustomerId: '', projectBoardOptions: [] };
     const filters = {
-        selectedFilterOwners: [''],
+        selectedFilterAssignees: [''],
         selectedFilterCreators: ['u1'],
         selectedFilterTypes: ['Task'],
         selectedFilterTags: [''],

@@ -13,7 +13,7 @@
 > Same-Origin-Clients. Beide Umgebungen wurden isoliert getestet.
 > Schreibende API-Anfragen benötigen nun ein Antiforgery-Cookie und einen
 > benutzergebundenen Header-Token; auch Login und Uploads sind erfasst. Browser-
-> und Integrationstests prüfen fehlende, ungültige und gültige Tokens für alle 47
+> und Integrationstests prüfen fehlende, ungültige und gültige Tokens für alle 50
 > derzeit in Development-OpenAPI erfassten Schreiboperationen.
 > Auch die Minimal-APIs der Zeiterfassung erscheinen nun in diesem Dokument und
 > verlangen für Lesen und Schreiben die Rolle Admin oder User. Frühere Gastkonten

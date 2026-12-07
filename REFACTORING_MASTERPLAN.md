@@ -124,7 +124,7 @@ P02 legt zuerst eine kleine lauffähige Basis an; weitere Tests entstehen mit de
   interne Ausnahmeinformationen. Swagger-Dokument und UI sind nur in Development
   erreichbar und wurden integriert geprüft. Schreibende API-Anfragen, einschließlich
   Login und Multipart, verlangen Antiforgery-Tokens; das Frontend bezieht diese vor
-  jedem Schreibaufruf. Für alle 47 derzeit in Development-OpenAPI erfassten
+  jedem Schreibaufruf. Für alle 50 derzeit in Development-OpenAPI erfassten
   Schreiboperationen werden fehlende, ungültige und gültige Tokens geprüft;
   Multipart und Identitätswechsel sind ebenfalls getestet. Die Zeiterfassungs-
   Minimal-APIs sind nun ebenfalls in Development-OpenAPI enthalten. Individuelle
@@ -192,8 +192,9 @@ P02 legt zuerst eine kleine lauffähige Basis an; weitere Tests entstehen mit de
   Datenbank-Constraints und leeren Standardrechten angelegt. Sie ändern noch keine
   Berechtigungen; Zugriffsservice, Rechtematrix und Vergabe fehlen. Keine globale
   Gastrolle vergeben, bevor P10 sämtliche Routen absichert.
-- **P13 teilweise:** Gemeinsame Tags, API und expliziter konfliktgeprüfter Import
-  aus dem jeweiligen Browser umgesetzt; Task-Tags bleiben erhalten. Verwendete Tags
+- **P13 teilweise:** Gemeinsame Tags und API umgesetzt; Task-Tags bleiben erhalten.
+  Der Import browserlokaler Tags und Task-Typen wurde auf Wunsch entfernt.
+  Verwendete Tags
   können derzeit nicht umbenannt oder gelöscht werden. Historische Datenbankquellen
   sind für Admins im Original sichtbar; gültige Definitionen können nach Vorschau
   und Bestätigung ausgewählt importiert werden, ohne Quellen oder Task-Tags zu
@@ -246,6 +247,6 @@ Einstellungen sind hier nicht nachgewiesen; keine Einsparhöhe versprechen.
 Vor produktiver Einführung müssen Betreiber bzw. Produktverantwortliche bestätigen:
 Backup-Ziel/Retention und Restore-Verantwortung; IIS-Topologie und vertraute Proxy-Adressen;
 Gast-Bereiche und Schreibrechte; Entra-Tenant/App-Registrierung, Identitätszuordnung und
-Notfallzugang; D365-Identitäts-/Synchronisationsvertrag; Importquellen bei abweichenden
-Browser-Tags. Fehlen diese Angaben, lokale Arbeit und Tests fortsetzen, aber die betreffende
+Notfallzugang; D365-Identitäts-/Synchronisationsvertrag. Fehlen diese Angaben,
+lokale Arbeit und Tests fortsetzen, aber die betreffende
 Produktivfreigabe nicht als erledigt markieren.

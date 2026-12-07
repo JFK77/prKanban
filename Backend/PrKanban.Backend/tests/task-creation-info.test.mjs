@@ -40,7 +40,7 @@ function harness(tasks) {
     let rerenders = 0;
     const context = {
         document, tasks, filterCreatorDropdown: dropdown, selectedFilterCreators: [], matchesBoardFilters,
-        selectedFilterOwners: [], selectedFilterTypes: [], selectedFilterTags: [],
+        selectedFilterAssignees: [], selectedFilterTypes: [], selectedFilterTags: [],
         formatTaskCreationDate: value => {
             const previousDocument = globalThis.document;
             globalThis.document = document;

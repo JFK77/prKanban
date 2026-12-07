@@ -82,6 +82,8 @@ namespace PrKanban.Data
             {
                 entity.HasKey(x => x.ProjectId);
                 entity.HasIndex(x => x.ShortKey).IsUnique();
+                entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.DefaultAssigneeId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
             modelBuilder.Entity<DeliverableDetails>(entity =>
             {
@@ -225,7 +227,9 @@ namespace PrKanban.Data
                     .OnDelete(DeleteBehavior.Cascade);
                 entity.Property(e => e.Title).IsRequired().HasMaxLength(255);
                 entity.Property(e => e.TaskType).HasMaxLength(50);
-                entity.Property(e => e.Owner).HasMaxLength(256);
+                entity.Property(e => e.LegacyOwner).HasColumnName("Owner").HasMaxLength(256);
+                entity.HasOne(e => e.Assignee).WithMany().HasForeignKey(e => e.AssigneeId)
+                    .OnDelete(DeleteBehavior.Restrict);
                 entity.Property(e => e.Customer).HasMaxLength(256);
                 entity.Property(e => e.ColumnName).IsRequired().HasMaxLength(100);
                 entity.Property(e => e.SubColumnName).HasMaxLength(100);

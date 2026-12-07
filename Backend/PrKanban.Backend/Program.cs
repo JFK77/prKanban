@@ -30,6 +30,7 @@ if (trustedProxies.Length > 0)
 builder.Services.AddSingleton<IDatabaseInformationService, DatabaseInformationService>();
 builder.Services.AddScoped<IDatabaseBackupService, SqliteDatabaseBackupService>();
 builder.Services.AddScoped<IAdminUserService, AdminUserService>();
+builder.Services.AddScoped<IAssigneeService, AssigneeService>();
 builder.Services.AddScoped<ITranslationService, TranslationService>();
 builder.Services.AddScoped<IUserLanguageService, UserLanguageService>();
 builder.Services.AddSingleton<IAttachmentMalwareScanner, AttachmentMalwareScanner>();

@@ -13,12 +13,6 @@ public sealed record SaveTaskTypeRequest
     [Required] public required IReadOnlyList<string> Path { get; init; }
 }
 
-/// <summary>Browser-local task types explicitly selected for import.</summary>
-public sealed record ImportTaskTypesRequest
-{
-    [Required] public required IReadOnlyList<SaveTaskTypeRequest> Types { get; init; }
-}
-
 public enum TaskTypeResult { Success, Invalid, NotFound, Duplicate, InUse, LastType }
 
 /// <summary>Shared task-type persistence and administration.</summary>
@@ -28,5 +22,4 @@ public interface ITaskTypeService
     Task<TaskTypeResult> CreateAsync(SaveTaskTypeRequest request, CancellationToken ct);
     Task<TaskTypeResult> UpdateAsync(string name, SaveTaskTypeRequest request, CancellationToken ct);
     Task<TaskTypeResult> DeleteAsync(string name, CancellationToken ct);
-    Task<TaskTypeResult> ImportAsync(ImportTaskTypesRequest request, CancellationToken ct);
 }

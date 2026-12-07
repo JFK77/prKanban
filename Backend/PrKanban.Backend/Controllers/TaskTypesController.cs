@@ -44,15 +44,6 @@ public sealed class TaskTypesController(ITaskTypeService types) : ControllerBase
         return result == TaskTypeResult.Success ? NoContent() : Failure(result);
     }
 
-    /// <summary>Imports browser-local definitions without removing other shared types.</summary>
-    [HttpPost("import")]
-    [Authorize(Roles = "Admin")]
-    public async Task<IActionResult> Import(ImportTaskTypesRequest request, CancellationToken ct)
-    {
-        var result = await types.ImportAsync(request, ct);
-        return result == TaskTypeResult.Success ? Ok() : Failure(result);
-    }
-
     private IActionResult Failure(TaskTypeResult result)
     {
         var status = result switch

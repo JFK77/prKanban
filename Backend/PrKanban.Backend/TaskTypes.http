@@ -23,14 +23,6 @@ Content-Type: application/json
 
 {"name":"Review / QA","color":"#654321","path":["ToDo","Analysis","InProgress","Done"]}
 
-### Import confirmed local definitions without removing other types (Admin)
-POST {{baseUrl}}/api/v1/task-types/import
-X-CSRF-TOKEN: {{csrfToken}}
-Cookie: {{cookie}}
-Content-Type: application/json
-
-{"types":[{"name":"Review / QA","color":"#abcdef","path":["ToDo","Done"]}]}
-
 ### Delete an unused type (Admin); in-use types return 409
 DELETE {{baseUrl}}/api/v1/task-types?name=Review%20%2F%20QA
 X-CSRF-TOKEN: {{csrfToken}}

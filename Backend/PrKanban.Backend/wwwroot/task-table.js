@@ -1,4 +1,5 @@
-export function groupTasksForTable(tasks, columns, isProject, getColumnLabel, unassignedLabel, grouping = 'status') {
+export function groupTasksForTable(tasks, columns, isProject, getColumnLabel, unassignedLabel, grouping = 'status',
+    getAssigneeLabel = task => task.owner || unassignedLabel) {
     if (grouping === 'none') return tasks.length ? [{ key: null, label: '', tasks: [...tasks] }] : [];
     const groups = grouping === 'status'
         ? new Map(columns.map(column => [column.key, { ...column, tasks: [] }]))
@@ -15,6 +16,9 @@ export function groupTasksForTable(tasks, columns, isProject, getColumnLabel, un
         } else if (grouping === 'deliverable') {
             key = task.deliverableId || null;
             label = task.deliverableName || unassignedLabel;
+        } else if (grouping === 'owner') {
+            key = task.assigneeId || null;
+            label = getAssigneeLabel(task);
         } else {
             key = task[grouping] || null;
             label = key || unassignedLabel;

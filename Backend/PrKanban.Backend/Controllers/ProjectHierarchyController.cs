@@ -53,6 +53,7 @@ public sealed class ProjectHierarchyController(IProjectHierarchyService hierarch
             return result is null ? Problem(statusCode: 400, detail: "Customer not found.") : CreatedAtAction(nameof(Get), result);
         }
         catch (HierarchyConflictException e) { return ConflictResult(e); }
+        catch (HierarchyValidationException e) { return Problem(statusCode: 400, detail: e.Message); }
     }
 
     /// <summary>Updates a project and its customer.</summary>
@@ -67,6 +68,7 @@ public sealed class ProjectHierarchyController(IProjectHierarchyService hierarch
             return result is null ? NotFound() : Ok(result);
         }
         catch (HierarchyConflictException e) { return ConflictResult(e); }
+        catch (HierarchyValidationException e) { return Problem(statusCode: 400, detail: e.Message); }
     }
 
     /// <summary>Creates a deliverable and its time budget.</summary>

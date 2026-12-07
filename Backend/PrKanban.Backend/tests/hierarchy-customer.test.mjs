@@ -58,7 +58,7 @@ function setup(customerId, projectId = '', options = {}) {
     const form = get('details');
     form.elements = Object.fromEntries([
         'name', 'parent', 'debitorNo', 'crmUrl', 'crmLink', 'shortKey',
-        'internalOrderNumber', 'customerOrderNumber', 'defaultAssignee',
+        'internalOrderNumber', 'customerOrderNumber', 'defaultAssigneeId',
         'initialEstimateHours', 'budgetHours'
     ].map(name => [name, new Element()]));
     const document = {
@@ -79,9 +79,17 @@ function setup(customerId, projectId = '', options = {}) {
     const copies = [];
     const openedTasks = [];
     const requests = [];
+    const requestBodies = [];
     const listeners = {};
     const window = {
         i18n: { text: (_, fallback) => fallback, ready: Promise.resolve() },
+        AssigneeAPI: { getAssignees: async () => {
+            if (options.assigneeError) throw new Error('Assignees unavailable');
+            return options.assignees || [
+                { id: 'assignee-1', name: 'Assignee', active: true },
+                { id: 'inactive-1', name: 'Former Assignee', active: false }
+            ];
+        } },
         getHierarchyBoardView: () => view,
         selectBoardCustomer: id => { view.customerId = id; view.projectId = ''; resetCount++; },
         selectProjectBoard: async id => { view.projectId = id; },
@@ -99,6 +107,7 @@ function setup(customerId, projectId = '', options = {}) {
     };
     const fetch = async (path, options = {}) => {
         requests.push(path);
+        requestBodies.push({ path, options });
         let body;
         if (path.endsWith('/auth/user')) body = { data: { isAdmin: true } };
         else if (path.includes('/tasks?')) body = { data: { tasks, pagination: { total: tasks.length } } };
@@ -110,11 +119,15 @@ function setup(customerId, projectId = '', options = {}) {
         } else if (path.endsWith('/hierarchy/customers/existing') && options.method === 'PUT') {
             body = { id: 'existing', ...JSON.parse(options.body) };
             customers[0] = body;
+        } else if (path.endsWith('/hierarchy/projects/project') && options.method === 'PUT') {
+            body = { id: 'project', ...JSON.parse(options.body) };
         } else throw new Error(`Unexpected request: ${path}`);
         return { ok: true, json: async () => body };
     };
     window.apiFetch = fetch;
-    runInNewContext(source, { window, document, fetch, console, Map, Option: class {} });
+    runInNewContext(source, { window, document, fetch, console, Map, Option: class {
+        constructor(text, value) { this.textContent = text; this.value = value; this.disabled = false; }
+    } });
     const namesInTree = () => {
         const names = [];
         const visit = node => {
@@ -124,7 +137,8 @@ function setup(customerId, projectId = '', options = {}) {
         visit(get('tree'));
         return names;
     };
-    return { window, document, get, form, view, namesInTree, links, copies, openedTasks, requests, listeners, resetCount: () => resetCount };
+    return { window, document, get, form, view, namesInTree, links, copies, openedTasks, requests,
+        requestBodies, listeners, resetCount: () => resetCount };
 }
 
 for (const [label, customer, project] of [
@@ -156,6 +170,30 @@ test('editing a customer preserves the active filter', async () => {
     assert.equal(ui.view.customerId, 'existing');
     assert.equal(ui.resetCount(), 0);
     assert.deepEqual(ui.links.at(-1), ['customer', 'existing']);
+});
+
+test('project default assignment saves the selected system user ID', async () => {
+    const ui = setup('', '', nested);
+    await ui.window.hierarchyView.activate();
+    assert.equal(await ui.window.hierarchyView.openDeepLink('project', 'project'), true);
+    ui.form.elements.defaultAssigneeId.value = 'assignee-1';
+    await ui.form.listeners.submit({ preventDefault() {} });
+    const save = ui.requestBodies.find(item => item.path.endsWith('/hierarchy/projects/project'));
+    assert.equal(JSON.parse(save.options.body).defaultAssigneeId, 'assignee-1');
+});
+
+test('project default assignment is omitted after authoritative user-list failure', async () => {
+    const data = {
+        ...nested,
+        projects: [{ ...nested.projects[0], defaultAssigneeId: 'inactive-1' }]
+    };
+    const ui = setup('', '', { ...data, assigneeError: true });
+    await ui.window.hierarchyView.activate();
+    assert.equal(await ui.window.hierarchyView.openDeepLink('project', 'project'), true);
+    assert.equal(ui.form.elements.defaultAssigneeId.disabled, true);
+    await ui.form.listeners.submit({ preventDefault() {} });
+    const save = ui.requestBodies.find(item => item.path.endsWith('/hierarchy/projects/project'));
+    assert.equal(Object.hasOwn(JSON.parse(save.options.body), 'defaultAssigneeId'), false);
 });
 
 const nested = {

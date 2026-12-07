@@ -96,7 +96,6 @@ const csrfWriteRoutes = [
     csrfWriteRoute('POST', '/api/v1/task-types', 'admin', 'Admin role'),
     csrfWriteRoute('PUT', '/api/v1/task-types', 'admin', 'Admin role', { query: '?name=csrf-type' }),
     csrfWriteRoute('DELETE', '/api/v1/task-types', 'admin', 'Admin role', { query: '?name=csrf-type' }),
-    csrfWriteRoute('POST', '/api/v1/task-types/import', 'admin', 'Admin role'),
     csrfWriteRoute('POST', '/api/v1/tags', 'admin', 'Admin role'),
     csrfWriteRoute('PUT', '/api/v1/tags', 'admin', 'Admin role', { query: '?name=csrf-tag' }),
     csrfWriteRoute('DELETE', '/api/v1/tags', 'admin', 'Admin role', { query: '?name=csrf-tag' }),
@@ -605,11 +604,72 @@ test('auth, CSRF, task metadata and backup integration', async t => {
     const missingTaskResponse = await request(taskPath('p12-characterization-missing'), 'GET', undefined, editor);
     await assertTaskNotFound(missingTaskResponse, 'GET missing task');
 
-    const pageOwner = 'P12 pagination characterization';
+    assert.equal((await request('/api/v1/assignees')).status, 401);
+    for (const cookie of [creator, editor]) {
+        const directory = await request('/api/v1/assignees', 'GET', undefined, cookie);
+        assert.equal(directory.status, 200);
+        const users = await directory.json();
+        assert.ok(users.some(user => user.id === editorAccount.id && user.name === 'Editor' && user.active));
+        assert.deepEqual(Object.keys(users[0]).sort(), ['active', 'id', 'name']);
+    }
+    const assigneeResponse = await request('/api/v1/admin/users', 'POST', {
+        email: 'assignee@example.test', name: 'Assignee test', password, role: 'User'
+    }, creator);
+    assert.equal(assigneeResponse.status, 201);
+    const assignee = await assigneeResponse.json();
+    const projectPath = `/api/v1/hierarchy/projects/${project.id}`;
+    const projectBody = { name: project.name, customerId: customer.id, shortKey: 'META' };
+    assert.equal((await request(projectPath, 'PUT', { ...projectBody, defaultAssigneeId: 'missing' }, creator)).status, 400);
+    assert.equal((await request(projectPath, 'PUT', { ...projectBody, defaultAssignee: 'old name' }, creator)).status, 400);
+    assert.equal((await request(projectPath, 'PUT', { ...projectBody, defaultAssignee: null }, creator)).status, 400);
+    const setDefault = await request(projectPath, 'PUT', { ...projectBody, defaultAssigneeId: assignee.id }, creator);
+    assert.equal(setDefault.status, 200);
+    assert.equal((await setDefault.json()).defaultAssigneeId, assignee.id);
+    const assigned = (await create(taskListPath, { title: 'Assignment default', deliverableId: deliverable.id })).data;
+    assert.equal(assigned.assigneeId, assignee.id);
+    assert.equal(assigned.owner, 'Assignee test');
+    const unassigned = (await create(taskListPath, {
+        title: 'Explicit unassigned', deliverableId: deliverable.id, assigneeId: null
+    })).data;
+    assert.equal(unassigned.assigneeId, null);
+    assert.equal((await request(taskPath(assigned.id), 'PUT', { assigneeId: 'missing' }, editor)).status, 400);
+    assert.equal((await request(taskPath(assigned.id), 'PUT', { owner: 'old name' }, editor)).status, 400);
+    assert.equal((await request(taskPath(assigned.id), 'PUT', { owner: null }, editor)).status, 400);
+    assert.equal((await request(taskListPath + '?owner=old', 'GET', undefined, editor)).status, 400);
+    assert.equal((await request(taskListPath + '?owner=', 'GET', undefined, editor)).status, 400);
+    const partial = await request(taskPath(assigned.id), 'PUT', { title: 'Assignment kept' }, editor);
+    assert.equal((await partial.json()).data.assigneeId, assignee.id);
+    const archive = await request(`${taskPath(assigned.id)}/archive`, 'PUT', undefined, editor);
+    assert.equal((await archive.json()).data.owner, 'Assignee test');
+    const restore = await request(`${taskPath(assigned.id)}/restore`, 'PUT', undefined, editor);
+    assert.equal((await restore.json()).data.owner, 'Assignee test');
+    assert.equal((await request(`/api/v1/admin/users/${assignee.id}`, 'PUT', {
+        email: assignee.email, name: assignee.name, active: false, role: 'User'
+    }, creator)).status, 200);
+    const inactiveUsers = await (await request('/api/v1/assignees', 'GET', undefined, editor)).json();
+    assert.equal(inactiveUsers.find(user => user.id === assignee.id).active, false);
+    assert.equal((await request(taskPath(assigned.id), 'PUT', { assigneeId: assignee.id }, editor)).status, 200);
+    assert.equal((await request(taskPath(unassigned.id), 'PUT', { assigneeId: assignee.id }, editor)).status, 400);
+    assert.equal((await request(taskListPath, 'POST', {
+        title: 'Inactive assignee', deliverableId: deliverable.id, assigneeId: assignee.id
+    }, editor)).status, 400);
+    assert.equal((await request(taskListPath, 'POST', {
+        title: 'Inactive default', deliverableId: deliverable.id
+    }, editor)).status, 400);
+    assert.equal((await request(taskListPath, 'POST', {
+        title: 'Override inactive default', deliverableId: deliverable.id, assigneeId: null
+    }, editor)).status, 201);
+    const cleared = await request(taskPath(assigned.id), 'PUT', { assigneeId: null }, editor);
+    const clearedTask = (await cleared.json()).data;
+    assert.equal(clearedTask.assigneeId, null);
+    assert.equal(clearedTask.owner, null);
+    assert.equal((await request(projectPath, 'PUT', { ...projectBody, defaultAssigneeId: null }, creator)).status, 200);
+
+    const pageAssigneeId = roleChangeUser.id;
     const pageTasks = [];
     for (const title of ['P12 older', 'P12 tie A', 'P12 tie B']) {
         const response = await create(taskListPath, {
-            title, owner: pageOwner, deliverableId: deliverable.id
+            title, assigneeId: pageAssigneeId, deliverableId: deliverable.id
         });
         pageTasks.push(response.data);
     }
@@ -629,7 +689,7 @@ test('auth, CSRF, task metadata and backup integration', async t => {
 
     const tiedIds = pageTasks.slice(1).map(task => task.id).sort();
     const expectedTaskIds = [...tiedIds, pageTasks[0].id];
-    const pageQuery = `?owner=${encodeURIComponent(pageOwner)}`;
+    const pageQuery = `?assigneeId=${encodeURIComponent(pageAssigneeId)}`;
     const orderedResponse = await request(`${taskListPath}${pageQuery}`, 'GET', undefined, editor);
     assert.equal(orderedResponse.status, 200);
     const orderedBody = await orderedResponse.json();
@@ -848,13 +908,11 @@ test('auth, CSRF, task metadata and backup integration', async t => {
         creator, 201, 'POST task type');
     await assertCsrfPassed('/api/v1/task-types?name=CSRF%20matrix%20type', 'PUT',
         { ...csrfTaskType, name: 'CSRF matrix type updated' }, creator, 200, 'PUT task type');
-    await assertCsrfPassed('/api/v1/task-types/import', 'POST', {
-        types: [{ name: 'CSRF imported type', color: '#654321', path: ['ToDo', 'Done'] }]
-    }, creator, 200, 'POST task-type import');
     await assertCsrfPassed('/api/v1/task-types?name=CSRF%20matrix%20type%20updated', 'DELETE',
         undefined, creator, 204, 'DELETE task type');
-    await assertCsrfPassed('/api/v1/task-types?name=CSRF%20imported%20type', 'DELETE',
-        undefined, creator, 204, 'DELETE imported task type');
+    assert.equal((await request('/api/v1/task-types/import', 'POST', {
+        types: [{ name: 'Local only', color: '#654321', path: ['ToDo', 'Done'] }]
+    }, creator)).status, 405, 'browser-local task-type import is no longer available');
 
     const csrfTag = { name: 'CSRF tag', color: '#123456', sortOrder: 0 };
     await assertCsrfPassed('/api/v1/tags', 'POST', csrfTag, creator, 201, 'POST tag');
@@ -1287,16 +1345,8 @@ test('shared board settings migrate, persist across users and restart, and valid
     assert.equal((await request(typesUrl, { method: 'POST', cookie: second, body: custom })).status, 403);
     assert.equal((await request(typesUrl, { method: 'POST', cookie: first, body: custom })).status, 201);
     assert.equal((await request(typesUrl, { method: 'POST', cookie: first, body: custom })).status, 409);
-    assert.equal((await request(`${typesUrl}/import`, { method: 'POST', cookie: first, body: {
-        types: [{ ...custom, color: '#ffffff' }, { ...custom, name: 'Invalid', path: ['Done', 'ToDo'] }]
-    } })).status, 400);
     assert.equal((await getTypes(second)).find(type => type.name === custom.name).color, '#123456');
-    assert.equal((await request(`${typesUrl}/import`, { method: 'POST', cookie: first, body: {
-        types: [{ ...custom, color: '#ffffff' }, { ...custom, name: 'Imported' }]
-    } })).status, 200);
     types = await getTypes(second);
-    assert.equal(types.find(type => type.name === custom.name).color, '#ffffff');
-    assert.ok(types.some(type => type.name === 'Imported'));
     assert.ok(types.some(type => type.name === 'Legacy / Support'));
     assert.equal((await deleteType(first, 'Legacy / Support')).status, 409);
     assert.equal((await saveType(first, 'Legacy / Support', {

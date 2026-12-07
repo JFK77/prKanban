@@ -31,9 +31,21 @@ namespace PrKanban.Models
         public string? TaskType { get; set; }
 
         /// <summary>
-        /// Person assigned to the task; does not determine access rights.
+        /// Previous free-text assignee retained for migration review.
         /// </summary>
-        public string? Owner { get; set; }
+        [JsonIgnore]
+        public string? LegacyOwner { get; set; }
+
+        /// <summary>Assigned system user; null means not assigned.</summary>
+        public string? AssigneeId { get; set; }
+
+        /// <summary>Display name of the assigned user; assignment does not grant access.</summary>
+        [NotMapped]
+        public string? Owner => Assignee is null ? null :
+            string.IsNullOrWhiteSpace(Assignee.FullName) ? Assignee.Id : Assignee.FullName;
+
+        [JsonIgnore]
+        public ApplicationUser? Assignee { get; set; }
 
         /// <summary>
         /// Customer or project associated with task

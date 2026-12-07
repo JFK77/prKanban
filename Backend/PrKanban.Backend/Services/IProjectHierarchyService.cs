@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace PrKanban.Services;
 
@@ -7,7 +8,7 @@ public sealed record HierarchyResponse(IReadOnlyList<CustomerResponse> Customers
 /// <summary>A customer.</summary>
 public sealed record CustomerResponse(string Id, string Name, string? DebitorNo, string? CrmUrl);
 /// <summary>A project belonging to a customer.</summary>
-public sealed record ProjectResponse(string Id, string Name, string CustomerId, string? ShortKey, string? CrmLink, string? CrmUrl, string? InternalOrderNumber, string? CustomerOrderNumber, string? DefaultAssignee);
+public sealed record ProjectResponse(string Id, string Name, string CustomerId, string? ShortKey, string? CrmLink, string? CrmUrl, string? InternalOrderNumber, string? CustomerOrderNumber, string? DefaultAssigneeId);
 /// <summary>A deliverable and its budget in hours.</summary>
 public sealed record DeliverableResponse(string Id, string Name, string ProjectId, double BudgetHours, double InitialEstimateHours, double ActualHours, bool IsEstimateAutomatic, double TaskEstimateHours);
 /// <summary>A customer name.</summary>
@@ -20,6 +21,8 @@ public sealed record CustomerRequest
 /// <summary>A project name and its customer.</summary>
 public sealed record ProjectRequest
 {
+    private string? _defaultAssigneeId;
+    private string? _defaultAssignee;
     [Required, MaxLength(200)] public required string Name { get; init; }
     [Required] public required string CustomerId { get; init; }
     [Required, RegularExpression(@"^[A-Za-z][A-Za-z0-9]{1,11}$")] public required string ShortKey { get; init; }
@@ -27,7 +30,19 @@ public sealed record ProjectRequest
     [Url, MaxLength(2000), RegularExpression(@"^https?://.*")] public string? CrmUrl { get; init; }
     [MaxLength(100)] public string? InternalOrderNumber { get; init; }
     [MaxLength(100)] public string? CustomerOrderNumber { get; init; }
-    [MaxLength(256)] public string? DefaultAssignee { get; init; }
+    [MaxLength(256)] public string? DefaultAssignee
+    {
+        get => _defaultAssignee;
+        init { _defaultAssignee = value; HasDefaultAssignee = true; }
+    }
+    [JsonIgnore] public bool HasDefaultAssignee { get; private set; }
+    /// <summary>System user to assign by default, or null for no default.</summary>
+    public string? DefaultAssigneeId
+    {
+        get => _defaultAssigneeId;
+        init { _defaultAssigneeId = value; HasDefaultAssigneeId = true; }
+    }
+    [JsonIgnore] public bool HasDefaultAssigneeId { get; private set; }
 }
 /// <summary>A deliverable, its project and budget in hours.</summary>
 public sealed record DeliverableRequest
@@ -50,6 +65,8 @@ public sealed class HierarchyConflictException(string code, string message) : Ex
 {
     public string Code { get; } = code;
 }
+
+public sealed class HierarchyValidationException(string message) : Exception(message);
 
 public interface IProjectHierarchyService
 {

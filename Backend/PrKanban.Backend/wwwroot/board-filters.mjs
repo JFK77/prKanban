@@ -8,13 +8,14 @@ export function getContextTasks(tasks, activeProjectBoardId, activeCustomerId, p
 }
 
 export function matchesBoardFilters(task, {
-    selectedFilterOwners,
+    selectedFilterAssignees,
     selectedFilterCreators,
     selectedFilterTypes,
     selectedFilterTags,
     showArchived
 }) {
-    const ownerMatch = selectedFilterOwners.length === 0 || selectedFilterOwners.includes(task.owner);
+    const ownerMatch = selectedFilterAssignees.length === 0 ||
+        selectedFilterAssignees.includes(task.assigneeId || '');
     const creatorMatch = selectedFilterCreators.length === 0 || selectedFilterCreators.includes(task.userId);
     const typeMatch = selectedFilterTypes.length === 0 || selectedFilterTypes.includes(task.taskType);
     const tags = Array.isArray(task.tags) ? task.tags : [];

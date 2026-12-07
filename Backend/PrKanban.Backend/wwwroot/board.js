@@ -2,18 +2,19 @@
         import { calculateKanbanKpis, renderTaskDistribution, renderFlowChart } from './kanban-kpis.js?v=6';
         import { aggregateBudgetKpis, renderBudgetKpis as renderBudgetKpisView, openBillingReportModal } from './budget-kpis.js?v=csrf-1';
         import { parseHoursInput, formatHoursValue, parseTableHoursInput, toMinutes, fromMinutes, parseSmartTime, parseDurationToMinutes, parseWeekDuration, getMonday, getWeekInfo, formatDate } from './hours.mjs?v=3';
-        import { normalizeTaskPayload, formatTaskCreationDate, normalizeTaskFromAPI, normalizeColumnName } from './task-normalization.mjs?v=1';
-        import { groupTasksForTable, filterTasksForTable, compareTasksForTable, tableExportRows, executeTableBulk, projectStatusTargets, partitionTasksByProject, hierarchyBulkTargets } from './task-table.js?v=10';
+        import { normalizeTaskPayload, formatTaskCreationDate, normalizeTaskFromAPI, normalizeColumnName } from './task-normalization.mjs?v=2';
+        import { groupTasksForTable, filterTasksForTable, compareTasksForTable, tableExportRows, executeTableBulk, projectStatusTargets, partitionTasksByProject, hierarchyBulkTargets } from './task-table.js?v=11';
         import { readDeepLink, deepLinkUrl } from './deep-links.js?v=1';
         import { escapeHtml, safeTagColor, safeExternalUrl } from './html-safety.js?v=1';
         import { showDayConflictDialog } from './day-conflict-dialog.mjs?v=1';
         import { sortTasksByPriority, computeNewOrder } from './task-order.mjs?v=1';
-        import { primarySwimlaneId, secondarySwimlaneId, buildSwimlaneRows as groupSwimlaneRows } from './swimlanes.mjs?v=1';
+        import { primarySwimlaneId, secondarySwimlaneId, buildSwimlaneRows as groupSwimlaneRows } from './swimlanes.mjs?v=2';
         import { createTaskChecklists } from './task-checklists.mjs?v=1';
         import { createTaskAttachments } from './task-attachments.mjs?v=1';
-        import { filterBoardTasks, getContextTasks as getBoardContextTasks, matchesBoardFilters } from './board-filters.mjs?v=2';
-        import { createTaskCardRenderer } from './task-card.mjs?v=1';
-        import { createMultiFilterDropdown } from './multi-filter-dropdown.mjs?v=1';
+        import { filterBoardTasks, getContextTasks as getBoardContextTasks, matchesBoardFilters } from './board-filters.mjs?v=3';
+        import { createTaskCardRenderer } from './task-card.mjs?v=2';
+        import { createMultiFilterDropdown } from './multi-filter-dropdown.mjs?v=2';
+        import { assigneeLabel, assigneeOptions, validateAssigneeList } from './assignee-options.mjs?v=1';
         const t = window.i18n.text;
         const taskChecklists = createTaskChecklists(t);
         window.currentUser = null;
@@ -104,8 +105,15 @@
                 updateConnectionUI();
 
                 if (window.currentUser) {
+                    await loadAssignees();
                     await loadTasksFromCloud();
                 } else {
+                    ++assigneeLoadRevision;
+                    assignees = [];
+                    assigneesAvailable = false;
+                    assigneesLoadError = null;
+                    assigneesForUser = null;
+                    renderAssigneeUnavailableNotice();
                     ++taskLoadRevision;
                     taskDataStatus = 'signedOut';
                     tasks = [];
@@ -117,9 +125,13 @@
                 console.error('Authentication initialization failed:', error);
                 ++taskLoadRevision;
                 window.currentUser = null;
+                assignees = [];
+                assigneesAvailable = false;
+                assigneesForUser = null;
                 taskDataStatus = 'error';
                 tasks = [];
                 updateConnectionUI();
+                renderAssigneeUnavailableNotice();
                 updateAllDropdowns();
                 renderBoard();
                 showToast(t('auth.sessionUnavailable', 'Die Anmeldung konnte nicht geprüft werden. Bitte erneut versuchen.'), 'error');
@@ -147,6 +159,12 @@
                 ++taskLoadRevision;
                 window.currentUser = null;
                 window.i18n.setUser(null);
+                ++assigneeLoadRevision;
+                assignees = [];
+                assigneesAvailable = false;
+                assigneesLoadError = null;
+                assigneesForUser = null;
+                renderAssigneeUnavailableNotice();
                 ++wipLoadRevision;
                 wipLimits = {};
                 wipLimitsAvailable = false;
@@ -199,6 +217,12 @@
             const userId = window.currentUser?.userId;
             const isCurrentLoad = () => revision === taskLoadRevision && window.currentUser?.userId === userId;
             if (!window.currentUser) {
+                ++assigneeLoadRevision;
+                assignees = [];
+                assigneesAvailable = false;
+                assigneesLoadError = null;
+                assigneesForUser = null;
+                renderAssigneeUnavailableNotice();
                 taskDataStatus = 'signedOut';
                 taskTypeLoadRevision++;
                 taskTypesAvailable = false;
@@ -213,6 +237,10 @@
                 return;
             }
             taskDataStatus = 'loading';
+            if (assigneesForUser !== userId) {
+                await loadAssignees();
+                if (!isCurrentLoad()) return;
+            }
             await Promise.all([loadSharedWipLimits(), loadSharedTaskTypes(), loadSharedTags()]);
             if (!isCurrentLoad()) return;
             try {
@@ -231,7 +259,6 @@
                 const cloudTasks = apiTasks.map(t => normalizeTaskFromAPI(t));
 
 
-                updateDynamicListsFromTasks(cloudTasks);
                 tasks = cloudTasks;
                 taskDataStatus = 'ready';
                 updateAllDropdowns();
@@ -312,7 +339,7 @@
         let taskLoadRevision = 0;
         let taskDataStatus = 'loading';
         let selectedModalTags = [];
-        let selectedFilterOwners = loadFromStorage('kanban_selectedFilterOwners', []);
+        let selectedFilterAssignees = loadFromStorage('kanban_selectedAssigneeIds', []);
         let selectedFilterCreators = loadFromStorage('kanban_selectedFilterCreators', []);
         let selectedFilterTypes = loadFromStorage('kanban_selectedFilterTypes', []);
         let selectedFilterTags = loadFromStorage('kanban_selectedFilterTags', []);
@@ -367,7 +394,11 @@
         let tableSort = null;
         const boardColumns = ["ToDo", "Analysis", "InProgress", "Done"];
 
-        let owners = [];
+        let assignees = [];
+        let assigneesAvailable = false;
+        let assigneesLoadError = null;
+        let assigneeLoadRevision = 0;
+        let assigneesForUser = null;
         let taskHierarchy = { customers: [], projects: [], deliverables: [] };
         let taskHierarchyRequest = 0;
         let lastProjectDefaultAssignee = '';
@@ -666,6 +697,11 @@
                 const project = data.projects.find(item => item.id === (deliverable?.projectId || selectedProjectId));
                 hierarchyOptions(document.getElementById('modal-customer'), data.customers, project?.customerId);
                 renderTaskProjects(project?.id, deliverable?.id);
+                if (!document.getElementById('modal-task-id').value) {
+                    lastProjectDefaultAssignee = activeProjectDefaultAssigneeId(project) || '';
+                    populateAssigneeSelect(document.getElementById('modal-assigneeId'),
+                        activeProjectDefaultAssigneeId(project));
+                }
                 const inheritedFromTree = !!deliverable && window.viewTabs?.current() === 'list';
                 const inheritedFromBoard = !!selectedProjectId && window.viewTabs?.current() !== 'list';
                 relationshipSelects.forEach((select, index) => {
@@ -680,17 +716,92 @@
         let tagsConfig = {};
         let tagsAvailable = false;
         let tagLoadRevision = 0;
-        let legacyTagNoticeDismissed = false;
 
         function resetSharedTags() {
             tagLoadRevision++;
             tagsAvailable = false;
             tagsConfig = {};
-            legacyTagNoticeDismissed = false;
-            const notice = document.getElementById('tags-legacy-notice');
-            notice.classList.add('hidden');
-            notice.classList.remove('flex');
             document.getElementById('tags-unavailable-notice').classList.add('hidden');
+        }
+
+        function renderAssigneeUnavailableNotice() {
+            const notice = document.getElementById('assignees-unavailable-notice');
+            notice.hidden = !window.currentUser || assigneesAvailable;
+            notice.textContent = assigneesLoadError
+                ? t('task.assigneesUnavailable', document.documentElement.lang === 'en'
+                    ? 'Assignees could not be loaded. Assignment changes are disabled.' :
+                      'Zugewiesene Personen konnten nicht geladen werden. Zuweisungen können nicht geändert werden.')
+                : t('common.loading', 'Lädt...');
+        }
+
+        function populateAssigneeSelect(select, selectedId = null, selectedName = null) {
+            select.replaceChildren();
+            const notAssigned = t('task.notAssigned', document.documentElement.lang === 'en'
+                ? 'Not Assigned' : 'Nicht zugewiesen');
+            for (const item of assigneeOptions(assignees, selectedId, notAssigned)) {
+                const option = new Option(item.label, item.id);
+                option.disabled = !item.active;
+                select.add(option);
+            }
+            if (selectedId && !assignees.some(item => item.id === selectedId)) {
+                const unavailable = new Option(selectedName || selectedId, selectedId, true, true);
+                unavailable.disabled = true;
+                select.add(unavailable);
+            }
+            select.value = selectedId || '';
+            select.disabled = !assigneesAvailable;
+            select.setAttribute('aria-describedby', 'assignees-unavailable-notice');
+        }
+
+        function notAssignedLabel() {
+            return t('task.notAssigned', document.documentElement.lang === 'en'
+                ? 'Not Assigned' : 'Nicht zugewiesen');
+        }
+
+        function getTaskAssigneeLabel(task) {
+            if (!task?.assigneeId) return notAssignedLabel();
+            return assignees.some(assignee => assignee.id === task.assigneeId)
+                ? assigneeLabel(assignees, task.assigneeId, notAssignedLabel())
+                : task.owner || task.assigneeId;
+        }
+
+        function activeProjectDefaultAssigneeId(project) {
+            const id = project?.defaultAssigneeId;
+            return assignees.some(assignee => assignee.id === id && assignee.active) ? id : null;
+        }
+
+        async function loadAssignees() {
+            const revision = ++assigneeLoadRevision;
+            const user = window.currentUser;
+            assigneesAvailable = false;
+            assigneesLoadError = null;
+            assigneesForUser = null;
+            assignees = [];
+            renderAssigneeUnavailableNotice();
+            const select = document.getElementById('modal-assigneeId');
+            if (select) populateAssigneeSelect(select, select.value || null);
+            try {
+                const loaded = validateAssigneeList(await window.AssigneeAPI.getAssignees());
+                if (revision !== assigneeLoadRevision || window.currentUser !== user) return;
+                assignees = loaded;
+                assigneesAvailable = true;
+                assigneesForUser = user?.userId || user?.id || null;
+                renderAssigneeUnavailableNotice();
+                if (select) populateAssigneeSelect(select, select.value || null);
+                renderOwnerFilterDropdown();
+                renderBoard();
+            } catch (error) {
+                if (revision !== assigneeLoadRevision || window.currentUser !== user) return;
+                console.error('Could not load assignees:', error);
+                assignees = [];
+                assigneesLoadError = error;
+                assigneesAvailable = false;
+                assigneesForUser = user?.userId || user?.id || null;
+                renderAssigneeUnavailableNotice();
+                if (select) populateAssigneeSelect(select, select.value || null);
+                renderOwnerFilterDropdown();
+                renderBoard();
+            }
         }
 
         async function loadSharedTags() {
@@ -703,10 +814,6 @@
                 tagsConfig = Object.fromEntries(tags.map(tag => [tag.name, tag.color]));
                 tagsAvailable = true;
                 document.getElementById('tags-unavailable-notice').classList.add('hidden');
-                const legacyNotice = document.getElementById('tags-legacy-notice');
-                const showLegacyNotice = !legacyTagNoticeDismissed && localStorage.getItem('kanban_tagsConfig') !== null;
-                legacyNotice.classList.toggle('hidden', !showLegacyNotice);
-                legacyNotice.classList.toggle('flex', showLegacyNotice);
             } catch (error) {
                 if (revision !== tagLoadRevision || window.currentUser !== user) return;
                 console.error('Could not load shared tags:', error);
@@ -1006,19 +1113,31 @@
         }
 
         function renderOwnerFilterDropdown() {
-            if (taskDataStatus === 'ready')
-                selectedFilterOwners = sanitizeArrayFilter(selectedFilterOwners, owners, 'kanban_selectedFilterOwners');
+            if (taskDataStatus === 'ready' && assigneesAvailable)
+                selectedFilterAssignees = sanitizeArrayFilter(
+                    selectedFilterAssignees,
+                    [...assignees.map(assignee => assignee.id), ''],
+                    'kanban_selectedAssigneeIds');
+            const notAssigned = t('task.notAssigned', document.documentElement.lang === 'en'
+                ? 'Not Assigned' : 'Nicht zugewiesen');
             renderMultiFilterDropdown({
                 dropdownEl: filterOwnerDropdown,
-                selectedItems: selectedFilterOwners,
-                options: [...owners].sort(),
+                selectedItems: selectedFilterAssignees,
+                options: [
+                    { value: '', label: notAssigned },
+                    ...assignees.map(assignee => ({
+                        value: assignee.id,
+                        label: assigneeLabel(assignees, assignee.id, notAssigned)
+                    }))
+                ],
                 onReset: () => window.resetOwnerFilterToAll(),
                 onToggle: value => window.toggleFilterOwner(value),
                 resetLabel: t('board.showAllOwners', 'Alle Zugewiesenen anzeigen'),
                 labelId: 'filter-owner-label',
                 allLabel: t('board.allOwners', 'Alle Zugewiesenen'),
                 singularSuffix: t('board.assignee', 'Zugewiesene Person'),
-                pluralSuffix: t('board.assignees', 'Zugewiesene Personen')
+                pluralSuffix: t('board.assignees', 'Zugewiesene Personen'),
+                labelForValue: value => value ? assigneeLabel(assignees, value, notAssigned) : notAssigned
             });
         }
 
@@ -1115,20 +1234,20 @@
         }
 
         window.toggleFilterOwner = function(owner) {
-            if (selectedFilterOwners.includes(owner)) {
-                selectedFilterOwners = selectedFilterOwners.filter(item => item !== owner);
+            if (selectedFilterAssignees.includes(owner)) {
+                selectedFilterAssignees = selectedFilterAssignees.filter(item => item !== owner);
             } else {
-                selectedFilterOwners.push(owner);
+                selectedFilterAssignees.push(owner);
             }
-            selectedFilterOwners = [...new Set(selectedFilterOwners)];
-            saveToStorage('kanban_selectedFilterOwners', selectedFilterOwners);
+            selectedFilterAssignees = [...new Set(selectedFilterAssignees)];
+            saveToStorage('kanban_selectedAssigneeIds', selectedFilterAssignees);
             renderOwnerFilterDropdown();
             renderBoard();
         }
 
         window.resetOwnerFilterToAll = function() {
-            selectedFilterOwners = [];
-            saveToStorage('kanban_selectedFilterOwners', selectedFilterOwners);
+            selectedFilterAssignees = [];
+            saveToStorage('kanban_selectedAssigneeIds', selectedFilterAssignees);
             renderOwnerFilterDropdown();
             renderBoard();
         }
@@ -1387,7 +1506,14 @@
             const fields = [
                 { key: 'title', label: t('task.title', 'Titel der Aufgabe'), options: [] },
                 { key: 'status', label: t('table.status', 'Status'), options: [] },
-                { key: 'owner', label: t('board.owner', 'Zugewiesen an'), options: owners.map(value => ({ label: value, value })) },
+                { key: 'owner', label: t('board.owner', 'Zugewiesen an'), options: [
+                    { label: t('task.notAssigned', document.documentElement.lang === 'en'
+                        ? 'Not Assigned' : 'Nicht zugewiesen'), value: '' },
+                    ...assignees.filter(assignee => assignee.active).map(assignee => ({
+                        label: assigneeLabel(assignees, assignee.id, ''),
+                        value: assignee.id
+                    }))
+                ] },
                 { key: 'taskType', label: t('board.taskType', 'Task Typ'), options: Object.keys(workflowPaths).map(value => ({ label: value, value })) },
                 { key: 'project', label: t('hierarchy.project', 'Projekt'), options: [] },
                 { key: 'deliverable', label: t('hierarchy.deliverable', 'Lieferobjekt'), options: [] },
@@ -1406,7 +1532,8 @@
                 const trigger = document.createElement('button');
                 trigger.type = 'button';
                 trigger.className = 'task-table-bulk-trigger';
-                trigger.disabled = tableBulkBusy || taskDataStatus !== 'ready';
+                trigger.disabled = tableBulkBusy || taskDataStatus !== 'ready' ||
+                    (field.key === 'owner' && !assigneesAvailable);
                 trigger.textContent = `${field.label} ▾`;
                 trigger.setAttribute('aria-expanded', 'false');
                 trigger.setAttribute('aria-haspopup', 'dialog');
@@ -1531,11 +1658,6 @@
                         ? chosenProject.deliverables.map(deliverable => destinationOption(chosenProject, deliverable))
                         : field.options;
                     const matches = sourceOptions.filter(option => option.label.toLocaleLowerCase().includes(query));
-                    if (field.key === 'owner' && search.value.trim() &&
-                        !field.options.some(option => option.value.toLocaleLowerCase() === query)) {
-                        const value = search.value.trim();
-                        matches.push({ label: t('tableBulk.useOwner', 'Verwenden: {owner}', { owner: value }), value });
-                    }
                     for (const option of matches) {
                         const row = document.createElement('div');
                         row.className = 'task-table-bulk-option';
@@ -1774,6 +1896,13 @@
                     current.tags = tags;
                     return true;
                 }
+                if (field === 'owner') {
+                    if (!assigneesAvailable) throw new Error(t('task.assigneesUnavailable', 'Zugewiesene Personen konnten nicht geladen werden.'));
+                    const assigneeId = value || null;
+                    if ((current.assigneeId || null) === assigneeId) return false;
+                    await window.TaskAPI.updateTask(item.id, { assigneeId });
+                    return true;
+                }
                 if ((field === 'estimatedHours' || field === 'budgetHours' ? (current[field] || 0)
                     : field === 'billingType' ? (current[field] || '') : current[field]) === value) return false;
                 await window.TaskAPI.updateTask(item.id, { [field]: value });
@@ -1925,7 +2054,7 @@
                 return {
                     taskNumber: task.taskNumber || '—',
                     title: task.title || '—',
-                    owner: task.owner || '—',
+                    owner: getTaskAssigneeLabel(task),
                     status: subColumn && subColumn !== 'Backlog' ? `${statusLabel} / ${subColumn}` : statusLabel,
                     taskType: task.taskType || '—',
                     project: task.projectName || '—',
@@ -1964,7 +2093,8 @@
                 } else {
                     edit.textContent = value;
                 }
-                edit.disabled = tableBulkBusy || taskDataStatus !== 'ready';
+                edit.disabled = tableBulkBusy || taskDataStatus !== 'ready' ||
+                    (field === 'owner' && !assigneesAvailable);
                 edit.setAttribute('aria-label', t('table.editCell', document.documentElement.lang === 'en'
                     ? 'Edit {field} for {task}' : '{field} für {task} bearbeiten',
                 { field: label, task: task.taskNumber || task.title }));
@@ -1987,7 +2117,8 @@
                     cell.replaceChildren(...original);
                 };
                 const editor = document.createElement(field === 'status' || field === 'project' ||
-                    field === 'deliverable' || field === 'taskType' || field === 'billingType' ? 'select' : 'input');
+                    field === 'deliverable' || field === 'taskType' || field === 'billingType' || field === 'owner'
+                    ? 'select' : 'input');
                 editor.className = 'task-table-editor';
                 editor.setAttribute('aria-label', label);
                 const save = document.createElement('button');
@@ -2019,6 +2150,7 @@
                     option.value = optionValue;
                     option.textContent = text;
                     editor.append(option);
+                    return option;
                 }
                 try {
                     if (field === 'status') {
@@ -2065,6 +2197,14 @@
                         addOption('fixedPrice', t('task.billingTypeFixedPrice', document.documentElement.lang === 'en' ? 'Fixed price' : 'Fixpreis'));
                         addOption('timeAndMaterials', 'T&M');
                         editor.value = task.billingType || '';
+                    } else if (field === 'owner') {
+                        if (!assigneesAvailable) throw new Error(t('task.assigneesUnavailable', 'Zugewiesene Personen konnten nicht geladen werden.'));
+                        const notAssigned = t('task.notAssigned', document.documentElement.lang === 'en'
+                            ? 'Not Assigned' : 'Nicht zugewiesen');
+                        for (const option of assigneeOptions(assignees, task.assigneeId, notAssigned)) {
+                            addOption(option.id, option.label).disabled = !option.active;
+                        }
+                        editor.value = task.assigneeId || '';
                     } else {
                         editor.type = 'text';
                         editor.value = field === 'tags' ? task.tags.join(', ')
@@ -2088,7 +2228,7 @@
                     if (save.disabled) return;
                     const english = document.documentElement.lang === 'en';
                     let value = editor.value.trim();
-                    if (field === 'title' || field === 'owner') {
+                    if (field === 'title') {
                         if (!value) {
                             showToast(t('table.inlineRequired', english ? 'A value is required.' : 'Ein Wert ist erforderlich.'), 'warning');
                             editor.focus();
@@ -2125,7 +2265,9 @@
                             : field === 'project' || field === 'deliverable' ? task.deliverableId : task[field];
                         const currentValue = field === 'status' ? [current.projectId, current.projectBoardColumnId, current.column, current.subColumn]
                             : field === 'project' || field === 'deliverable' ? current.deliverableId : current[field];
-                        if (JSON.stringify(originalValue) !== JSON.stringify(currentValue))
+                        const originalFieldValue = field === 'owner' ? task.assigneeId || null : originalValue;
+                        const currentFieldValue = field === 'owner' ? current.assigneeId || null : currentValue;
+                        if (JSON.stringify(originalFieldValue) !== JSON.stringify(currentFieldValue))
                             throw new Error(t('table.inlineConflict', english
                                 ? 'This field changed elsewhere. Reload and try again.'
                                 : 'Dieses Feld wurde inzwischen geändert. Bitte neu laden und erneut versuchen.'));
@@ -2136,6 +2278,7 @@
                             : field === 'project' || field === 'deliverable' ? current.deliverableId === value.deliverableId
                             : field === 'estimatedHours' || field === 'budgetHours' ? (current[field] || 0) === value
                             : field === 'billingType' ? (current.billingType || '') === value
+                            : field === 'owner' ? (current.assigneeId || null) === (value || null)
                             : JSON.stringify(current[field]) === JSON.stringify(value);
                         if (unchanged) {
                             restore();
@@ -2159,7 +2302,8 @@
                             if (field === 'taskType' && current.column !== 'Backlog' && !workflowPaths[value]?.path?.includes(current.column))
                                 throw new Error(t('tableBulk.invalidType', 'Der Task-Typ ist für den aktuellen Status nicht zulässig.'));
                             const update = field === 'project' || field === 'deliverable'
-                                ? { deliverableId: value.deliverableId } : { [field]: value };
+                                ? { deliverableId: value.deliverableId }
+                                : field === 'owner' ? { assigneeId: value || null } : { [field]: value };
                             await window.TaskAPI.updateTask(task.id, update);
                         }
                         editingCell = null;
@@ -2280,7 +2424,7 @@
                     updateSelectionChecks();
                 };
                 const groups = groupTasksForTable(visibleTasks, columns, isProject, getColLabel,
-                    t('table.unassigned', 'Nicht zugeordnet'), tableGrouping.value);
+                    t('table.unassigned', 'Nicht zugeordnet'), tableGrouping.value, getTaskAssigneeLabel);
                 const exportGroups = [];
                 let focusToggle = null;
                 empty.hidden = visibleTasks.length > 0;
@@ -2348,7 +2492,7 @@
                     const hasSubgroups = tableGrouping.value !== 'none' && tableSubgrouping.value !== 'none';
                     const subgroups = hasSubgroups
                         ? groupTasksForTable(group.tasks, columns, isProject, getColLabel,
-                            t('table.unassigned', 'Nicht zugeordnet'), tableSubgrouping.value)
+                            t('table.unassigned', 'Nicht zugeordnet'), tableSubgrouping.value, getTaskAssigneeLabel)
                         : [group];
                     for (const subgroup of subgroups) {
                         const subgroupKey = JSON.stringify([activeProjectBoardId || 'master', tableGrouping.value,
@@ -2420,7 +2564,14 @@
         }
 
         function buildSwimlaneRows(activeTasks, boardTasks) {
-            return groupSwimlaneRows(activeTasks, boardTasks, groupPrimary.value, groupSecondary.value, collapsedSwimlanes);
+            return groupSwimlaneRows(activeTasks, boardTasks, groupPrimary.value, groupSecondary.value, collapsedSwimlanes,
+                swimlaneGroupKey, (task, group, key) => group === 'owner'
+                    ? getTaskAssigneeLabel(task || { assigneeId: key })
+                    : key ?? '');
+        }
+
+        function swimlaneGroupKey(task, group) {
+            return group === 'owner' ? task.assigneeId || '' : task[group];
         }
 
         function renderProjectBoard(projectTasks) {
@@ -2786,6 +2937,7 @@
             escapeHtml,
             safeExternalUrl,
             t,
+            getAssigneeLabel: getTaskAssigneeLabel,
             handleDragStart,
             handleDragEnd,
             selectTask: (taskId, event) => window.selectTask(taskId, event),
@@ -2812,7 +2964,7 @@
 
         function getBoardFilterState() {
             return {
-                selectedFilterOwners,
+                selectedFilterAssignees,
                 selectedFilterCreators,
                 selectedFilterTypes,
                 selectedFilterTags,
@@ -2966,10 +3118,11 @@
                 return;
             }
             if (groupPrimary.value !== 'NONE') {
-                const primaryId = primarySwimlaneId(groupPrimary.value, task[groupPrimary.value]);
+                const primaryId = primarySwimlaneId(groupPrimary.value, swimlaneGroupKey(task, groupPrimary.value));
                 collapsedSwimlanes.delete(primaryId);
                 if (groupSecondary.value !== 'NONE' && groupSecondary.value !== groupPrimary.value)
-                    collapsedSwimlanes.delete(secondarySwimlaneId(primaryId, groupSecondary.value, task[groupSecondary.value]));
+                    collapsedSwimlanes.delete(secondarySwimlaneId(
+                        primaryId, groupSecondary.value, swimlaneGroupKey(task, groupSecondary.value)));
             }
             if (activeProjectBoardId) collapsedProjectBoardColumns.delete(task.projectBoardColumnId);
             else collapsedBoardColumns.delete(task.column);
@@ -3797,11 +3950,11 @@
             }
             const form = e.target;
             let taskId = form.querySelector('#modal-task-id').value;
+            const isNewTask = !taskId;
             const taskData = {
                 title: form.querySelector('#modal-title').value.trim(),
                 taskType: form.querySelector('#modal-type').value,
                 taskTypeColor: getTaskTypeColor(form.querySelector('#modal-type').value),
-                owner: form.querySelector('#modal-owner').value,
                 deliverableId: form.querySelector('#modal-deliverable').value,
                 d365Link: form.querySelector('#modal-d365-link').value,
                 timeLink: form.querySelector('#modal-time-link').value,
@@ -3812,8 +3965,12 @@
                 budgetHours: parseHoursInput(document.getElementById('task-budget-hours')?.value) || 0,
                 billingType: document.getElementById('task-billing-type').value
             };
+            if (assigneesAvailable) {
+                const assigneeId = form.querySelector('#modal-assigneeId').value || null;
+                const currentAssigneeId = tasks.find(task => task.id === taskId)?.assigneeId || null;
+                if (isNewTask || assigneeId !== currentAssigneeId) taskData.assigneeId = assigneeId;
+            }
 
-            const isNewTask = !taskId;
             const refreshHierarchy = window.viewTabs?.current() === 'list';
             if (isNewTask) {
                 if (newTaskProjectColumnId)
@@ -3952,6 +4109,7 @@
             document.getElementById('task-estimated-hours').value = "";
             document.getElementById('task-budget-hours').value = "";
             document.getElementById('task-billing-type').value = "";
+            populateAssigneeSelect(document.getElementById('modal-assigneeId'));
             lastProjectDefaultAssignee = '';
             document.getElementById('modal-task-id').value = "";
             document.getElementById('task-panel-actions').replaceChildren();
@@ -3983,7 +4141,7 @@
             renderTaskPanelHeading(task.id, task.title);
             renderTaskCreationInfo(task);
             form.querySelector('#modal-type').value = task.taskType;
-            form.querySelector('#modal-owner').value = task.owner;
+            populateAssigneeSelect(form.querySelector('#modal-assigneeId'), task.assigneeId, task.owner);
             form.querySelector('#modal-d365-link').value = task.d365Link || "";
             form.querySelector('#modal-time-link').value = task.timeLink || "";
             form.querySelector('#modal-description').innerHTML = task.description || "";
@@ -4029,7 +4187,6 @@
             const index = tasks.findIndex(task => task.id === updatedTask.id);
             if (index < 0) tasks.push(updatedTask);
             else tasks[index] = updatedTask;
-            updateDynamicListsFromTasks(tasks);
             renderBoard();
             if (selectedTaskId === updatedTask.id && window.viewTabs?.current() === 'list' &&
                 !document.getElementById('task-details-panel').classList.contains('hidden'))
@@ -4486,120 +4643,11 @@
             renderTypeFilterDropdown();
         }
 
-        function updateDynamicListsFromTasks(currentTasks) {
-            const ownerSet = new Set();
-            currentTasks.forEach(task => {
-                if (task.owner) ownerSet.add(task.owner);
-            });
-            owners = [...ownerSet].sort();
-        }
-
         function updateAllDropdowns() {
             updateConfiguredDropdowns(); // For Task Types
             renderOwnerFilterDropdown();
             renderCreatorFilterDropdown();
             renderTagFilterDropdown();
-        }
-
-        function setupCombobox(containerSelector, inputId, dropdownId, arrowId, getItems) {
-            const container = document.querySelector(containerSelector);
-            if (!container) return; // Guard against missing elements
-            const input = document.getElementById(inputId);
-            const customDropdown = document.getElementById(dropdownId);
-            const arrow = document.getElementById(arrowId);
-            let activeIndex = -1;
-
-            const closeDropdown = () => {
-                customDropdown.classList.add('hidden');
-                input.setAttribute('aria-expanded', 'false');
-                input.removeAttribute('aria-activedescendant');
-                activeIndex = -1;
-            };
-
-            const renderItems = (filter = '') => {
-                const filteredItems = getItems().filter(item => item.toLowerCase().includes(filter.toLowerCase()));
-                if (filteredItems.length === 0) {
-                    closeDropdown();
-                    return;
-                }
-                customDropdown.replaceChildren();
-                filteredItems.forEach((value, index) => {
-                    const item = document.createElement('div');
-                    item.id = `${dropdownId}-option-${index}`;
-                    item.className = 'combobox-item text-sm text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white dark:hover:text-slate-200';
-                    item.setAttribute('role', 'option');
-                    item.setAttribute('aria-selected', 'false');
-                    item.dataset.value = value;
-                    item.textContent = value;
-                    customDropdown.appendChild(item);
-                });
-                activeIndex = -1;
-                input.removeAttribute('aria-activedescendant');
-                customDropdown.classList.remove('hidden');
-                input.setAttribute('aria-expanded', 'true');
-            };
-
-            const selectItem = (item) => {
-                input.value = item.dataset.value;
-                closeDropdown();
-            };
-
-            input.addEventListener('focus', () => renderItems(''));
-            input.addEventListener('input', () => renderItems(input.value));
-            input.addEventListener('keydown', (event) => {
-                if (event.key === 'Escape') {
-                    closeDropdown();
-                    return;
-                }
-                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                    event.preventDefault();
-                    if (customDropdown.classList.contains('hidden')) renderItems(input.value);
-                    const items = [...customDropdown.children];
-                    if (!items.length || customDropdown.classList.contains('hidden')) return;
-                    activeIndex = event.key === 'ArrowDown'
-                        ? Math.min(activeIndex + 1, items.length - 1)
-                        : (activeIndex < 0 ? items.length - 1 : Math.max(activeIndex - 1, 0));
-                    items.forEach((item, index) => {
-                        const active = index === activeIndex;
-                        item.setAttribute('aria-selected', String(active));
-                        item.classList.toggle('bg-blue-600', active);
-                        item.classList.toggle('text-white', active);
-                    });
-                    input.setAttribute('aria-activedescendant', items[activeIndex].id);
-                    items[activeIndex].scrollIntoView({ block: 'nearest' });
-                } else if (event.key === 'Enter' && activeIndex >= 0 && !customDropdown.classList.contains('hidden')) {
-                    event.preventDefault();
-                    selectItem(customDropdown.children[activeIndex]);
-                } else if (event.key === 'Tab') {
-                    closeDropdown();
-                }
-            });
-            arrow.addEventListener('click', (e) => {
-                e.stopPropagation();
-                if (document.activeElement !== input) {
-                    input.focus();
-                } else if (customDropdown.classList.contains('hidden')) {
-                    renderItems(input.value);
-                } else {
-                    closeDropdown();
-                }
-            });
-
-            customDropdown.addEventListener('click', (e) => {
-                if (e.target.classList.contains('combobox-item')) {
-                    selectItem(e.target);
-                }
-            });
-
-            document.addEventListener('click', (e) => {
-                if (!container.contains(e.target)) {
-                    closeDropdown();
-                }
-            });
-        }
-
-        function setupOwnerCombobox() {
-            setupCombobox('#modal-owner-container', 'modal-owner', 'owner-custom-dropdown', 'owner-dropdown-arrow', () => owners);
         }
 
         let commentTaskId = '';
@@ -5926,15 +5974,15 @@
 
             // Initial data load and render
             updateAllDropdowns();
-            setupOwnerCombobox();
             document.getElementById('modal-customer').addEventListener('change', () => renderTaskProjects());
             document.getElementById('modal-project').addEventListener('change', () => {
                 renderTaskDeliverables();
                 if (!document.getElementById('modal-task-id').value) {
-                    const owner = document.getElementById('modal-owner');
+                    const assignee = document.getElementById('modal-assigneeId');
                     const project = taskHierarchy.projects.find(item => item.id === document.getElementById('modal-project').value);
-                    if (!owner.value || owner.value === lastProjectDefaultAssignee) owner.value = project?.defaultAssignee || '';
-                    lastProjectDefaultAssignee = project?.defaultAssignee || '';
+                    if (!assignee.value || assignee.value === lastProjectDefaultAssignee)
+                        populateAssigneeSelect(assignee, activeProjectDefaultAssigneeId(project));
+                    lastProjectDefaultAssignee = activeProjectDefaultAssigneeId(project) || '';
                 }
             });
 
@@ -6040,11 +6088,6 @@
                 minutes > 0 ? quickAddMinutes(minutes) : quickSubtractMinutes(-minutes));
         });
         document.getElementById('task-form').addEventListener('submit', window.handleFormSubmit);
-        document.getElementById('tags-legacy-dismiss').addEventListener('click', () => {
-            legacyTagNoticeDismissed = true;
-            document.getElementById('tags-legacy-notice').classList.add('hidden');
-            document.getElementById('tags-legacy-notice').classList.remove('flex');
-        });
 
         // Export functions to global scope for cross-module access
         window.loadTasksFromCloud = loadTasksFromCloud;

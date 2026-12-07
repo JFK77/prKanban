@@ -509,6 +509,9 @@ namespace PrKanban.Migrations
                     b.Property<string>("DefaultAssignee")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DefaultAssigneeId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("InternalOrderNumber")
                         .HasColumnType("TEXT");
 
@@ -519,6 +522,8 @@ namespace PrKanban.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("ProjectId");
+
+                    b.HasIndex("DefaultAssigneeId");
 
                     b.HasIndex("ShortKey")
                         .IsUnique();
@@ -593,6 +598,9 @@ namespace PrKanban.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AssigneeId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("BillingType")
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
@@ -624,9 +632,10 @@ namespace PrKanban.Migrations
                     b.Property<bool>("IsArchived")
                         .HasColumnType("INTEGER");
 
-                    b.Property<string>("Owner")
+                    b.Property<string>("LegacyOwner")
                         .HasMaxLength(256)
-                        .HasColumnType("TEXT");
+                        .HasColumnType("TEXT")
+                        .HasColumnName("Owner");
 
                     b.Property<string>("SubColumnName")
                         .HasMaxLength(100)
@@ -660,6 +669,8 @@ namespace PrKanban.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AssigneeId");
 
                     b.HasIndex("ColumnName");
 
@@ -1069,6 +1080,11 @@ namespace PrKanban.Migrations
 
             modelBuilder.Entity("PrKanban.Models.ProjectDetails", b =>
                 {
+                    b.HasOne("PrKanban.Models.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("DefaultAssigneeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PrKanban.Models.Project", null)
                         .WithOne("Details")
                         .HasForeignKey("PrKanban.Models.ProjectDetails", "ProjectId")
@@ -1093,11 +1109,18 @@ namespace PrKanban.Migrations
 
             modelBuilder.Entity("PrKanban.Models.Task", b =>
                 {
+                    b.HasOne("PrKanban.Models.ApplicationUser", "Assignee")
+                        .WithMany()
+                        .HasForeignKey("AssigneeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PrKanban.Models.ApplicationUser", "User")
                         .WithMany("Tasks")
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Assignee");
 
                     b.Navigation("User");
                 });

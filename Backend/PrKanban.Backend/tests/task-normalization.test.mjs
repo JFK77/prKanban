@@ -25,6 +25,13 @@ test('task payload normalization preserves create/update timestamp and field sem
     assert.ok(Number.isFinite(Date.parse(updated.updatedAt)));
 });
 
+test('assignee IDs preserve explicit null and omission semantics', () => {
+    const explicitUnassigned = normalizeTaskPayload({ assigneeId: null }, true);
+    const omitted = normalizeTaskPayload({ title: 'Leave assignment unchanged' }, true);
+    assert.equal(explicitUnassigned.assigneeId, null);
+    assert.equal(Object.hasOwn(omitted, 'assigneeId'), false);
+});
+
 test('API task normalization retains defaults, mapped columns and nullable values', () => {
     const backlog = normalizeTaskFromAPI({
         id: 'task-1',
@@ -37,7 +44,8 @@ test('API task normalization retains defaults, mapped columns and nullable value
 
     assert.equal(backlog.column, 'Backlog');
     assert.equal(backlog.subColumn, 'Backlog');
-    assert.equal(backlog.owner, 'Unassigned');
+    assert.equal(backlog.assigneeId, null);
+    assert.equal(backlog.owner, null);
     assert.equal(backlog.customer, 'No Customer');
     assert.equal(backlog.taskType, 'Task');
     assert.equal(backlog.estimatedHours, 0);
@@ -45,9 +53,13 @@ test('API task normalization retains defaults, mapped columns and nullable value
     assert.deepEqual(backlog.tags, []);
     assert.deepEqual(backlog.checklists, []);
 
-    const task = normalizeTaskFromAPI({ columnName: 'in progress', subColumnName: 'Review' });
+    const task = normalizeTaskFromAPI({
+        columnName: 'in progress', subColumnName: 'Review', assigneeId: 'user-1', owner: 'Assigned Name'
+    });
     assert.equal(task.column, 'InProgress');
     assert.equal(task.subColumn, 'Review');
+    assert.equal(task.assigneeId, 'user-1');
+    assert.equal(task.owner, 'Assigned Name');
 });
 
 test('column normalization maps known aliases and leaves custom names unchanged', () => {

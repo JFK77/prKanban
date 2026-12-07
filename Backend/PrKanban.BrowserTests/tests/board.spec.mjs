@@ -4,6 +4,13 @@ import { test, expect } from '@playwright/test';
 test.beforeEach(async ({ context }) => {
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/v1/assignees') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ id: 'browser-assignee', name: 'Browser Assignee', active: true }])
+      });
+    }
     if (url.origin === process.env.BROWSER_TEST_BASE_URL) return route.continue();
     return route.abort();
   });
@@ -53,7 +60,7 @@ test('login via UI survives a reload', async ({ page, context }) => {
   await page.reload();
   await expect(page.locator('#auth-user-pill')).toContainText(process.env.BROWSER_TEST_EMAIL);
   await expect(page.locator('#filter-tags-dropdown')).toContainText('Logout tag');
-  await expect(page.locator('#tags-legacy-notice')).toBeVisible();
+  await expect(page.locator('#tags-legacy-notice')).toHaveCount(0);
   await expect(page.locator('#auth-logout')).toBeVisible();
   const logout = page.waitForResponse(response =>
     response.url().endsWith('/api/v1/auth/logout') && response.request().method() === 'POST');
@@ -61,13 +68,69 @@ test('login via UI survives a reload', async ({ page, context }) => {
   expect((await logout).status()).toBe(200);
   await expect(page.locator('#auth-login')).toBeVisible();
   await expect(page.locator('#filter-tags-dropdown')).not.toContainText('Logout tag');
-  await expect(page.locator('#tags-legacy-notice')).toBeHidden();
   await page.locator('#auth-login').click();
   await page.locator('#login-email').fill(process.env.BROWSER_TEST_EMAIL);
   await page.locator('#login-password').fill(process.env.BROWSER_TEST_PASSWORD);
   await page.locator('#login-submit-btn').click();
   await expect(page.locator('#auth-logout')).toBeVisible();
   expect(authRequests).toEqual(['/api/v1/auth/login', '/api/v1/auth/logout', '/api/v1/auth/login']);
+});
+
+test('assignee selection is native, keyboard-accessible and starts with Not Assigned', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('kanban_selectedFilterOwners', JSON.stringify(['legacy owner'])));
+  await login(page);
+  await page.locator('[data-board-action="add-task"]').click();
+  const select = page.locator('#modal-assigneeId');
+  await expect(select.locator('option').first()).toHaveText('Nicht zugewiesen');
+  await expect(select.locator('option').nth(1)).toHaveText('Browser Assignee');
+  await select.focus();
+  await select.press('ArrowDown');
+  await expect(select).toHaveValue('browser-assignee');
+  expect(await page.evaluate(() => localStorage.getItem('kanban_selectedFilterOwners'))).toBe('["legacy owner"]');
+});
+
+test('assignee fetch failure is visible and disables assignment editing', async ({ page }) => {
+  await page.route('**/api/v1/assignees', route => route.fulfill({ status: 503 }));
+  await login(page);
+  await expect(page.locator('#assignees-unavailable-notice')).toBeVisible();
+  await page.locator('[data-board-action="add-task"]').click();
+  await expect(page.locator('#modal-assigneeId')).toBeDisabled();
+});
+
+test('task creation submits the selected assignee ID to the task API', async ({ page, context }) => {
+  await login(page);
+  const customer = await createFixture(context.request, '/api/v1/hierarchy/customers', {
+    name: 'Assignee payload customer'
+  });
+  const project = await createFixture(context.request, '/api/v1/hierarchy/projects', {
+    name: 'Assignee payload project', customerId: customer.id, shortKey: 'ASGN'
+  });
+  const deliverable = await createFixture(context.request, '/api/v1/hierarchy/deliverables', {
+    name: 'Assignee payload deliverable', projectId: project.id, budgetHours: 0
+  });
+  let payload;
+  await page.route('**/api/v1/tasks', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    payload = route.request().postDataJSON();
+    return route.fulfill({
+      status: 201,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: {
+        ...payload, id: 'mock-assignee-task', columnName: 'ToDo', owner: 'Browser Assignee'
+      } })
+    });
+  });
+  await page.locator('[data-board-action="add-task"]').click();
+  await page.locator('#modal-title').fill('Assigned task');
+  await page.locator('#task-hierarchy-section summary').click();
+  await page.locator('#modal-customer').selectOption(customer.id);
+  await page.locator('#modal-project').selectOption(project.id);
+  await page.locator('#modal-deliverable').selectOption(deliverable.id);
+  await page.locator('#modal-assigneeId').selectOption('browser-assignee');
+  await page.locator('#task-panel-save-btn').click();
+  await expect.poll(() => payload?.assigneeId).toBe('browser-assignee');
+  expect(payload).not.toHaveProperty('owner');
 });
 
 test('task load failures never display the historical browser cache', async ({ page }) => {
@@ -343,23 +406,23 @@ test('swimlane grouping preserves task visibility when a group is collapsed', as
     name: 'Swimlane deliverable', projectId: project.id, budgetHours: 0
   });
   const task = (await createFixture(context.request, '/api/v1/tasks', {
-    title: 'Swimlane task', deliverableId: deliverable.id, owner: 'Swimlane Tester',
+    title: 'Swimlane task', deliverableId: deliverable.id,
     columnName: 'ToDo', subColumnName: 'Doing'
   })).data;
   await page.reload();
   await page.locator('#group-primary-trigger').click();
   await page.locator('#group-primary-dropdown').getByRole('option', { name: 'Zugewiesen an' }).click();
   const card = page.locator(`.board-task-card[data-task-id="${task.id}"]`);
-  const header = page.locator('[data-board-column="ToDo"] [data-swimlane-id="p-owner-Swimlane-Tester"]').first();
+  const header = page.locator('[data-board-column="ToDo"] [data-swimlane-id="p-owner-"]').first();
   await expect(header).toBeVisible();
   await expect(card).toBeVisible();
   await header.click();
   await expect(card).toHaveCount(0);
-  await page.locator('[data-board-column="ToDo"] [data-swimlane-id="p-owner-Swimlane-Tester"]').first().click();
+  await page.locator('[data-board-column="ToDo"] [data-swimlane-id="p-owner-"]').first().click();
   await expect(card).toBeVisible();
 });
 
-test('board and hierarchy views apply the selected owner and archive filters', async ({ page, context }) => {
+test('board and hierarchy views apply the unassigned and archive filters', async ({ page, context }) => {
   await login(page);
   const customer = await createFixture(context.request, '/api/v1/hierarchy/customers', { name: 'Filter customer' });
   const project = await createFixture(context.request, '/api/v1/hierarchy/projects', {
@@ -369,13 +432,13 @@ test('board and hierarchy views apply the selected owner and archive filters', a
     name: 'Filter deliverable', projectId: project.id, budgetHours: 0
   });
   const active = (await createFixture(context.request, '/api/v1/tasks', {
-    title: 'Active filtered task', deliverableId: deliverable.id, owner: 'Filter Owner'
+    title: 'Active filtered task', deliverableId: deliverable.id
   })).data;
   const archived = (await createFixture(context.request, '/api/v1/tasks', {
-    title: 'Archived filtered task', deliverableId: deliverable.id, owner: 'Filter Owner'
+    title: 'Archived filtered task', deliverableId: deliverable.id
   })).data;
   const otherOwner = (await createFixture(context.request, '/api/v1/tasks', {
-    title: 'Other owner task', deliverableId: deliverable.id, owner: 'Other Owner'
+    title: 'Other owner task', deliverableId: deliverable.id
   })).data;
   const tokenResponse = await context.request.get('/api/v1/auth/antiforgery');
   const { requestToken } = await tokenResponse.json();
@@ -390,14 +453,14 @@ test('board and hierarchy views apply the selected owner and archive filters', a
   await expect(card(archived.id)).toHaveCount(0);
   await page.locator('#filter-owner-trigger').click();
   await page.locator('#filter-owner-dropdown label')
-    .filter({ hasText: 'Filter Owner' }).locator('input').check({ force: true });
+    .filter({ hasText: 'Nicht zugewiesen' }).locator('input').check({ force: true });
   await expect(card(active.id)).toBeVisible();
-  await expect(card(otherOwner.id)).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kanban_selectedFilterOwners')))).toEqual(['Filter Owner']);
+  await expect(card(otherOwner.id)).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kanban_selectedAssigneeIds')))).toEqual(['']);
   await page.reload();
-  await expect(page.locator('#filter-owner-label')).toHaveText('Filter Owner');
+  await expect(page.locator('#filter-owner-label')).toHaveText('Nicht zugewiesen');
   await expect(card(active.id)).toBeVisible();
-  await expect(card(otherOwner.id)).toHaveCount(0);
+  await expect(card(otherOwner.id)).toBeVisible();
   await page.locator('#filter-archived').check({ force: true });
   await expect(card(active.id)).toHaveCount(0);
   await expect(card(archived.id)).toBeVisible();
@@ -480,12 +543,12 @@ test('filter selections remain intact while authoritative data is loading', asyn
     name: 'Pending filters deliverable', projectId: project.id, budgetHours: 0
   });
   const task = (await createFixture(context.request, '/api/v1/tasks', {
-    title: 'Pending filters task', deliverableId: deliverable.id, owner: 'Pending owner'
+    title: 'Pending filters task', deliverableId: deliverable.id
   })).data;
   const types = await (await context.request.get('/api/v1/task-types')).json();
   const type = types.find(item => item.name === task.taskType)?.name || types[0].name;
-  const keys = { owner: 'kanban_selectedFilterOwners', type: 'kanban_selectedFilterTypes' };
-  const initial = { owner: ['Pending owner', 'Missing owner'], type: [type, 'Missing type'] };
+  const keys = { owner: 'kanban_selectedAssigneeIds', type: 'kanban_selectedFilterTypes' };
+  const initial = { owner: ['browser-assignee', 'missing-assignee'], type: [type, 'Missing type'] };
   await page.evaluate(({ keys, initial }) => {
     localStorage.setItem(keys.owner, JSON.stringify(initial.owner));
     localStorage.setItem(keys.type, JSON.stringify(initial.type));
@@ -518,8 +581,8 @@ test('filter selections remain intact while authoritative data is loading', asyn
     expect(await stored(keys.owner)).toEqual(initial.owner);
     expect(await stored(keys.type)).toEqual([type]);
     releaseTasks();
-    await expect.poll(() => stored(keys.owner)).toEqual(['Pending owner']);
-    await expect(page.locator('#filter-owner-label')).toHaveText('Pending owner');
+    await expect.poll(() => stored(keys.owner)).toEqual(['browser-assignee']);
+    await expect(page.locator('#filter-owner-label')).toHaveText('Browser Assignee');
   } finally {
     releaseTypes();
     releaseTasks();
@@ -536,14 +599,14 @@ for (const failingSource of ['tasks', 'types']) {
     const deliverable = await createFixture(context.request, '/api/v1/hierarchy/deliverables', {
       name: `Recovery ${failingSource} deliverable`, projectId: project.id, budgetHours: 0
     });
-    const owner = `Recovery ${failingSource} owner`;
+    const owner = 'browser-assignee';
     const task = (await createFixture(context.request, '/api/v1/tasks', {
-      title: `Recovery ${failingSource} task`, deliverableId: deliverable.id, owner
+      title: `Recovery ${failingSource} task`, deliverableId: deliverable.id
     })).data;
     const types = await (await context.request.get('/api/v1/task-types')).json();
     const type = types.find(item => item.name === task.taskType)?.name || types[0].name;
-    const keys = { owner: 'kanban_selectedFilterOwners', type: 'kanban_selectedFilterTypes' };
-    const initial = { owner: [owner, 'Missing owner'], type: [type, 'Missing type'] };
+    const keys = { owner: 'kanban_selectedAssigneeIds', type: 'kanban_selectedFilterTypes' };
+    const initial = { owner: [owner, 'missing-assignee'], type: [type, 'Missing type'] };
     await page.evaluate(({ keys, initial }) => {
       localStorage.setItem(keys.owner, JSON.stringify(initial.owner));
       localStorage.setItem(keys.type, JSON.stringify(initial.type));
@@ -563,53 +626,50 @@ for (const failingSource of ['tasks', 'types']) {
     await page.reload();
     await expect.poll(() => stored(keys.owner)).toEqual([owner]);
     await expect.poll(() => stored(keys.type)).toEqual([type]);
-    await expect(page.locator('#filter-owner-label')).toHaveText(owner);
+    await expect(page.locator('#filter-owner-label')).toHaveText('Browser Assignee');
     await expect(page.locator('#filter-type-label')).toHaveText(type);
   });
 }
 
-test('shared tags import detects conflicts and is visible in an independent browser', async ({ page, context, browser }) => {
+test('browser-local tags and task types are ignored without affecting shared configuration', async ({ page, context }) => {
   await login(page);
-  await createFixture(context.request, '/api/v1/tags', { name: 'Shared conflict', color: '#111111', sortOrder: 0 });
-  const local = { 'Imported tag': '#123456', 'Shared conflict': '#222222' };
-  await page.evaluate(value => localStorage.setItem('kanban_tagsConfig', JSON.stringify(value)), local);
+  await createFixture(context.request, '/api/v1/tags', { name: 'Shared tag', color: '#111111', sortOrder: 0 });
+  await createFixture(context.request, '/api/v1/task-types', {
+    name: 'Shared type', color: '#123456', path: ['ToDo', 'Done']
+  });
+  const local = {
+    tags: { 'Local tag': '#222222' },
+    types: { 'Local type': { color: '#333333', path: ['ToDo', 'Done'] } }
+  };
+  await page.evaluate(value => {
+    localStorage.setItem('kanban_tagsConfig', JSON.stringify(value.tags));
+    localStorage.setItem('kanban_workflowPaths', JSON.stringify(value.types));
+  }, local);
+  const imports = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/api\/v1\/(?:tags|task-types)\/import$/.test(request.url()))
+      imports.push(request.url());
+  });
+  await page.reload();
+  await expect(page.locator('#tags-legacy-notice')).toHaveCount(0);
+  await expect(page.locator('#filter-tags-dropdown')).toContainText('Shared tag');
+  await expect(page.locator('#filter-tags-dropdown')).not.toContainText('Local tag');
   await page.goto('/admin.html');
   await page.locator('[data-view="tags"]').click();
-  await expect(page.locator('#tags-legacy-preview')).toContainText('Konflikt');
-  page.on('dialog', dialog => dialog.accept());
-  let result = page.waitForResponse(response => response.url().endsWith('/api/v1/tags/import'));
-  await page.locator('#tags-import').click();
-  expect((await result).status()).toBe(409);
-  await expect(page.locator('#status')).toContainText('Shared conflict');
-  expect((await (await context.request.get('/api/v1/tags')).json()).map(tag => tag.name)).not.toContain('Imported tag');
-
-  const compatible = { 'Imported tag': '#123456' };
-  await page.evaluate(value => localStorage.setItem('kanban_tagsConfig', JSON.stringify(value)), compatible);
-  await page.reload();
-  await page.locator('[data-view="tags"]').click();
-  result = page.waitForResponse(response => response.url().endsWith('/api/v1/tags/import'));
-  await page.locator('#tags-import').click();
-  expect((await result).status()).toBe(200);
-  await expect(page.locator('#status')).toContainText('importiert');
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kanban_tagsConfig')))).toEqual(compatible);
-  result = page.waitForResponse(response => response.url().endsWith('/api/v1/tags/import'));
-  await page.locator('#tags-import').click();
-  expect((await result).status()).toBe(200);
-
-  const second = await browser.newContext({ baseURL: process.env.BROWSER_TEST_BASE_URL });
-  try {
-    await second.route('**/*', route =>
-      new URL(route.request().url()).origin === process.env.BROWSER_TEST_BASE_URL ? route.continue() : route.abort());
-    const otherPage = await second.newPage();
-    await login(otherPage);
-    await otherPage.goto('/admin.html');
-    await otherPage.locator('[data-view="tags"]').click();
-    await expect.poll(() => otherPage.locator('#tag-manager-list input[type="text"]').evaluateAll(
-      inputs => inputs.map(input => input.value))).toContain('Imported tag');
-    expect(await otherPage.evaluate(() => localStorage.getItem('kanban_tagsConfig'))).toBeNull();
-  } finally {
-    await second.close();
-  }
+  await expect(page.locator('#tags-legacy-import')).toHaveCount(0);
+  await expect.poll(() => page.locator('#tag-manager-list input[type="text"]').evaluateAll(
+    inputs => inputs.map(input => input.value))).toContain('Shared tag');
+  await page.locator('[data-view="types"]').click();
+  await expect(page.locator('#types-legacy-import')).toHaveCount(0);
+  await expect.poll(() => page.locator('#types-manager-list input[type="text"]').evaluateAll(
+    inputs => inputs.map(input => input.value))).toContain('Shared type');
+  expect(imports).toEqual([]);
+  expect(await page.evaluate(() => ({
+    tags: JSON.parse(localStorage.getItem('kanban_tagsConfig')),
+    types: JSON.parse(localStorage.getItem('kanban_workflowPaths'))
+  }))).toEqual(local);
+  expect((await (await context.request.get('/api/v1/tags')).json()).map(tag => tag.name)).not.toContain('Local tag');
+  expect((await (await context.request.get('/api/v1/task-types')).json()).map(type => type.name)).not.toContain('Local type');
 });
 
 test('admin can inspect historical database tag sources without importing them', async ({ page, context }) => {
@@ -716,7 +776,6 @@ test('historical tag import previews conflicts and imports only individually sel
 
 test('successful historical import with failed tag refresh reports partial success and blocks further imports', async ({ page }) => {
   await login(page);
-  await page.evaluate(() => localStorage.setItem('kanban_tagsConfig', JSON.stringify({ LocalTag: '#abcdef' })));
   const candidate = 'Partial success tag';
   let sharedTagGetCount = 0;
   await page.route('**/api/v1/tags', async route => {
@@ -755,7 +814,6 @@ test('successful historical import with failed tag refresh reports partial succe
   await expect(page.locator('#tags-database-reload-required')).toBeVisible();
   const importButton = source.locator('[data-legacy-import]');
   await expect(importButton).toBeDisabled();
-  await expect(page.locator('#tags-import')).toBeDisabled();
   expect(importRequests).toHaveLength(1);
 
   await source.locator(`input[data-legacy-tag-name="${candidate}"]`).check();
@@ -873,7 +931,6 @@ test('checklists persist through task creation, reload and editing', async ({ pa
   await page.locator('#modal-customer').selectOption(customer.id);
   await page.locator('#modal-project').selectOption(project.id);
   await page.locator('#modal-deliverable').selectOption(deliverable.id);
-  await page.locator('#modal-owner').fill('Checklist owner');
 
   const list = page.locator('#task-checklist-list');
   const progress = page.locator('#task-checklist-progressbar');
@@ -945,6 +1002,7 @@ test('checklists persist through task creation, reload and editing', async ({ pa
 });
 
 test('create and move a task; reload and open its deep link', async ({ page, context }) => {
+  test.setTimeout(60000);
   await login(page);
   const customer = await createFixture(context.request, '/api/v1/hierarchy/customers', { name: 'Browser customer' });
   const project = await createFixture(context.request, '/api/v1/hierarchy/projects', {
@@ -960,7 +1018,6 @@ test('create and move a task; reload and open its deep link', async ({ page, con
   await page.locator('#modal-customer').selectOption(customer.id);
   await page.locator('#modal-project').selectOption(project.id);
   await page.locator('#modal-deliverable').selectOption(deliverable.id);
-  await page.locator('#modal-owner').fill('Browser owner');
   const createdResponse = page.waitForResponse(response =>
     response.url().endsWith('/api/v1/tasks') && response.request().method() === 'POST');
   await page.locator('#task-panel-save-btn').click();

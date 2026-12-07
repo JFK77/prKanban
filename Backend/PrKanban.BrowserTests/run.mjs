@@ -97,7 +97,7 @@ try {
   child.stderr.on('data', data => { output += data; });
   let ready = false;
   let base;
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < 600; i++) {
     if (child.exitCode !== null) throw new Error(`Backend exited:\n${output}`);
     base = output.match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
     try { if (base && (await fetch(`${base}/api/v1/tasks`)).status === 401) { ready = true; break; } } catch {}

@@ -5,6 +5,7 @@ export function createTaskCardRenderer({
     escapeHtml,
     safeExternalUrl,
     t,
+    getAssigneeLabel = task => task.owner || t('task.notAssigned', 'Not Assigned'),
     handleDragStart,
     handleDragEnd,
     selectTask,
@@ -66,7 +67,7 @@ export function createTaskCardRenderer({
             <h4 class="text-xs font-semibold text-slate-800 dark:text-white leading-tight mb-1 line-clamp-2">${escapeHtml(task.title)}</h4>
             ${tagsHtml}
             <div class="space-y-1.5 border-t border-slate-200 dark:border-slate-700/40 pt-2 mt-2 text-[10px]">
-                <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-user text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.owner', 'Zugewiesen an'))}: <strong class="text-slate-800 dark:text-white">${escapeHtml(task.owner)}</strong></span></div>
+                <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-user text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.owner', 'Zugewiesen an'))}: <strong class="text-slate-800 dark:text-white">${escapeHtml(getAssigneeLabel(task))}</strong></span></div>
                 <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-building-user text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.customer', 'Kunde'))}: <strong class="text-slate-800 dark:text-white">${escapeHtml(task.customer)}</strong></span></div>
                 <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><i class="fa-solid fa-gears text-[9px] text-slate-400 dark:text-slate-500"></i><span>${escapeHtml(t('board.type', 'Typ'))}: <strong class="text-slate-800 dark:text-white">${escapeHtml(task.taskType)}</strong></span></div>
             </div>

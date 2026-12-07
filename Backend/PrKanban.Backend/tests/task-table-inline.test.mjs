@@ -3,6 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHoursInput, formatHoursValue, parseTableHoursInput } from '../wwwroot/hours.mjs';
+import { assigneeOptions } from '../wwwroot/assignee-options.mjs';
 
 const html = await readFile(new URL('../wwwroot/board.js', import.meta.url), 'utf8');
 const start = html.indexOf('            let editingCell = null;');
@@ -21,7 +22,7 @@ function harness(overrides = {}) {
         focus() {}
         click() { return this.listeners.click?.(); }
     }
-    const task = { id: 't1', title: 'Task', taskNumber: 'P-1', owner: 'A', taskType: 'Task',
+    const task = { id: 't1', title: 'Task', taskNumber: 'P-1', owner: 'A', assigneeId: 'a1', taskType: 'Task',
         projectId: 'p1', projectBoardColumnId: 'c1', deliverableId: 'd1', column: 'ToDo',
         subColumn: 'Doing', tags: [], estimatedHours: 4, budgetHours: null, billingType: null };
     const calls = [], notices = [];
@@ -38,10 +39,16 @@ function harness(overrides = {}) {
     const cell = new Element();
     cell.append(new Element());
     runInNewContext(code, {
-        window, parseHoursInput, formatHoursValue, parseTableHoursInput,
+        window, parseHoursInput, formatHoursValue, parseTableHoursInput, assigneeOptions,
         document: { createElement: () => new Element(), documentElement: { lang: 'en' }, getElementById: () => panel },
         tableBulkBusy: false, tableInlineBusy: false, tableInlineDraft: null, taskDataStatus: 'ready',
         isProject: false, boardColumns: ['ToDo', 'Done'], getColLabel: value => value,
+        assignees: [
+            { id: 'a1', name: 'A', active: true },
+            { id: 'a2', name: 'B', active: true },
+            { id: 'inactive', name: 'Former', active: false }
+        ],
+        assigneesAvailable: true,
         validateWorkflowMove: () => true,
         ensureAuthenticatedOrToast: () => true, activeProjectBoardId: '', tableUserId: () => 'user',
         tasks: [task], tagsConfig: {}, workflowPaths: { Task: { path: ['ToDo'] } },
@@ -117,4 +124,15 @@ test('saving an unchanged status does not move or reorder the task', async () =>
     assert.equal(editor.value, '1');
     await save.click();
     assert.deepEqual(h.calls, []);
+});
+
+test('owner inline editing uses ID-backed options and submits only the selected assignee ID', async () => {
+    const h = harness();
+    await h.window.startEdit(h.cell, h.task, 'owner', 'Assignee');
+    const [editor] = h.cell.children[0].children;
+    assert.deepEqual(editor.children.map(option => option.value), ['', 'a1', 'a2']);
+    editor.value = 'a2';
+    await h.cell.children[0].children[1].click();
+    assert.deepEqual(JSON.parse(JSON.stringify(h.calls[0])), ['t1', { assigneeId: 'a2' }]);
+    assert.equal(h.calls[1], 'reload');
 });

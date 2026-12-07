@@ -209,19 +209,6 @@ function renderTranslations() {
     }
 }
 
-function loadLocalTaskTypes() {
-    const stored = localStorage.getItem('kanban_workflowPaths');
-    const parsed = stored === null ? {} : JSON.parse(stored);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-        throw new Error(t('admin.invalidTaskTypes', 'Die gespeicherte Task-Typ-Konfiguration ist ungültig.'));
-
-    return Object.entries(parsed).map(([name, config]) => ({
-        name,
-        path: Array.isArray(config?.path) ? config.path : Array.isArray(config) ? config : ['ToDo', 'Done'],
-        color: typeof config?.color === 'string' ? config.color : '#64748b'
-    }));
-}
-
 async function loadTaskTypes() {
     const types = await window.TaskTypeAPI.getTypes();
     taskTypes = Object.fromEntries(types.map(type => [type.name, { path: type.path, color: type.color }]));
@@ -331,14 +318,6 @@ async function updateTaskTypePath(type, workflow) {
     renderTaskTypes();
 }
 
-function loadLocalTags() {
-    const stored = localStorage.getItem('kanban_tagsConfig');
-    const parsed = stored === null ? {} : JSON.parse(stored);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-        throw new Error(t('admin.invalidTags', 'Die gespeicherte Tag-Konfiguration ist ungültig.'));
-    return Object.entries(parsed).map(([name, color]) => ({ name, color, sortOrder: 0 }));
-}
-
 async function loadTags() {
     sharedTags = await window.TagAPI.getTags();
     tagsConfig = Object.fromEntries(sharedTags.map(tag => [tag.name, tag.color]));
@@ -354,36 +333,6 @@ function showTagError(error) {
         })
     };
     showStatus(messages[error.code] || error.message, true);
-}
-
-function renderLocalTagPreview() {
-    const container = document.getElementById('tags-legacy-import');
-    const list = document.getElementById('tags-legacy-preview');
-    const button = document.getElementById('tags-import');
-    list.replaceChildren();
-    container.classList.toggle('hidden', localStorage.getItem('kanban_tagsConfig') === null);
-    if (container.classList.contains('hidden')) return;
-    try {
-        const local = loadLocalTags();
-        button.disabled = local.length === 0 || legacyTagImportNeedsReload;
-        for (const tag of local) {
-            const shared = sharedTags.find(item => item.name === tag.name);
-            const conflict = shared && (shared.color !== tag.color || shared.sortOrder !== tag.sortOrder);
-            const state = !shared ? t('tags.previewNew', 'neu') :
-                conflict ? t('tags.previewConflict', 'Konflikt') : t('tags.previewSame', 'identisch');
-            const item = document.createElement('li');
-            const sharedDetail = conflict
-                ? ` (${t('tags.previewShared', 'zentral: {color}, Reihenfolge {order}', { color: shared.color, order: shared.sortOrder })})`
-                : '';
-            item.textContent = `${tag.name}: ${String(tag.color)} — ${state}${sharedDetail}`;
-            list.append(item);
-        }
-    } catch (error) {
-        button.disabled = true;
-        const item = document.createElement('li');
-        item.textContent = error.message;
-        list.append(item);
-    }
 }
 
 function renderDatabaseTagSources() {
@@ -550,7 +499,6 @@ function renderDatabaseTagSources() {
                 await loadTags();
             } catch (error) {
                 console.error('Import war erfolgreich, aber gemeinsame Tags konnten nicht aktualisiert werden:', error);
-                renderLocalTagPreview();
                 renderDatabaseTagSources();
                 showStatus(t('tags.databaseImportRefreshFailed',
                     'Import erfolgreich, aber die gemeinsame Tag-Liste konnte nicht aktualisiert werden. Bitte Seite neu laden; weitere Importe sind bis dahin gesperrt.'), true);
@@ -559,7 +507,6 @@ function renderDatabaseTagSources() {
 
             legacyTagImportNeedsReload = false;
             renderTags();
-            renderLocalTagPreview();
             renderDatabaseTagSources();
             showStatus(t('tags.databaseImportSuccess',
                 'Import abgeschlossen. Die gemeinsame Tag-Liste wurde aktualisiert; Originalquelle und Task-Tags blieben unverändert.'));
@@ -678,7 +625,6 @@ async function updateTagColor(tag, color) {
         showTagError(error);
     }
     renderTags();
-    renderLocalTagPreview();
 }
 
 async function renameTag(oldTag, value, input) {
@@ -703,7 +649,6 @@ async function renameTag(oldTag, value, input) {
         showTagError(error);
     }
     renderTags();
-    renderLocalTagPreview();
 }
 
 async function deleteTag(tag) {
@@ -712,7 +657,6 @@ async function deleteTag(tag) {
         await window.TagAPI.remove(tag);
         await loadTags();
         renderTags();
-        renderLocalTagPreview();
         showStatus(t('tags.deletedUnused', 'Tag gelöscht. Task-Zuweisungen bleiben unverändert.'));
     } catch (error) {
         console.error('Tag konnte nicht gelöscht werden:', error);
@@ -734,25 +678,9 @@ document.getElementById('tag-form').addEventListener('submit', async event => {
         await loadTags();
         nameInput.value = '';
         renderTags();
-        renderLocalTagPreview();
         showStatus(t('admin.tagSaved', 'Tag gespeichert.'));
     } catch (error) {
         console.error('Tag konnte nicht gespeichert werden:', error);
-        showTagError(error);
-    }
-});
-
-document.getElementById('tags-import').addEventListener('click', async () => {
-    if (legacyTagImportNeedsReload) return;
-    if (!window.confirm(t('tags.importConfirm', 'Lokale Tags aus diesem Browser importieren? Konflikte verhindern den gesamten Import; lokale Daten bleiben erhalten.'))) return;
-    try {
-        await window.TagAPI.importTags(loadLocalTags());
-        await loadTags();
-        renderTags();
-        renderLocalTagPreview();
-        showStatus(t('tags.imported', 'Lokale Tags wurden importiert; die lokalen Daten bleiben erhalten.'));
-    } catch (error) {
-        console.error('Lokale Tags konnten nicht importiert werden:', error);
         showTagError(error);
     }
 });
@@ -837,19 +765,6 @@ document.getElementById('task-type-form').addEventListener('submit', async event
     }
 });
 
-document.getElementById('types-import').addEventListener('click', async () => {
-    if (!window.confirm(t('types.importConfirm', 'Lokale Typen aus diesem Browser importieren? Gleichnamige zentrale Farben und Workflows werden überschrieben. Andere Typen und Tasks bleiben erhalten.'))) return;
-    try {
-        await window.TaskTypeAPI.importTypes(loadLocalTaskTypes());
-        await loadTaskTypes();
-        renderTaskTypes();
-        showStatus(t('types.imported', 'Lokale Task-Typen wurden zentral importiert.'));
-    } catch (error) {
-        console.error('Lokale Task-Typen konnten nicht importiert werden:', error);
-        showTaskTypeError(error);
-    }
-});
-
 function editUser(user = null) {
     if (userPanel.classList.contains('hidden'))
         panelOpener = document.activeElement;
@@ -882,8 +797,6 @@ async function showView(view) {
         } else if (view === 'types') {
             await request('users');
             await loadTaskTypes();
-            document.getElementById('types-legacy-import').classList.toggle(
-                'hidden', localStorage.getItem('kanban_workflowPaths') === null);
             renderTaskTypes();
         } else if (view === 'tags') {
             await request('users');
@@ -897,7 +810,6 @@ async function showView(view) {
                 legacyTagSourcesError = error.message || t('admin.requestFailed', 'Anfrage fehlgeschlagen (HTTP {status}).', { status: '?' });
             }
             renderTags();
-            renderLocalTagPreview();
             renderDatabaseTagSources();
         } else {
             const database = await request('database');
@@ -970,7 +882,6 @@ window.addEventListener('languagechange', () => {
     if (activeView === 'types') renderTaskTypes();
     if (activeView === 'tags') {
         renderTags();
-        renderLocalTagPreview();
         renderDatabaseTagSources();
     }
 });

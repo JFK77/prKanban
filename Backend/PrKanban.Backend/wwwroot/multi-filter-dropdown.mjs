@@ -1,11 +1,11 @@
 export function createMultiFilterDropdown({ document, t, fitFilterDropdown }) {
-    function updateMultiFilterLabel(labelId, selectedItems, allText, singularSuffix, pluralSuffix) {
+    function updateMultiFilterLabel(labelId, selectedItems, allText, singularSuffix, pluralSuffix, labelForValue = value => value) {
         const labelEl = document.getElementById(labelId);
         if (!labelEl) return;
         if (selectedItems.length === 0) {
             labelEl.textContent = allText;
         } else if (selectedItems.length === 1) {
-            labelEl.textContent = selectedItems[0];
+            labelEl.textContent = labelForValue(selectedItems[0]);
         } else {
             labelEl.textContent = `${selectedItems.length} ${selectedItems.length === 1 ? singularSuffix : pluralSuffix}`;
         }
@@ -22,7 +22,8 @@ export function createMultiFilterDropdown({ document, t, fitFilterDropdown }) {
         labelId,
         allLabel,
         singularSuffix,
-        pluralSuffix
+        pluralSuffix,
+        labelForValue = value => value
     }) {
         if (!dropdownEl) return;
 
@@ -51,15 +52,16 @@ export function createMultiFilterDropdown({ document, t, fitFilterDropdown }) {
             label.className = 'w-full px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer';
             const checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
-            checkbox.checked = selectedItems.includes(option);
-            checkbox.addEventListener('change', () => onToggle(option));
+            const value = typeof option === 'string' ? option : option.value;
+            checkbox.checked = selectedItems.includes(value);
+            checkbox.addEventListener('change', () => onToggle(value));
             const text = document.createElement('span');
             text.className = 'text-slate-700 dark:text-slate-200';
-            text.textContent = option;
+            text.textContent = typeof option === 'string' ? option : option.label;
             label.append(checkbox, text);
             dropdownEl.append(label);
         }
-        updateMultiFilterLabel(labelId, selectedItems, allLabel, singularSuffix, pluralSuffix);
+        updateMultiFilterLabel(labelId, selectedItems, allLabel, singularSuffix, pluralSuffix, labelForValue);
         fitFilterDropdown(dropdownEl);
     };
 }

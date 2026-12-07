@@ -5,10 +5,10 @@ using PrKanban.Models;
 
 namespace PrKanban.Services;
 
-public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardService projectBoards) : IProjectHierarchyService
+public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardService projectBoards, IAssigneeService assignees) : IProjectHierarchyService
 {
     private static CustomerResponse Map(Customer x) => new(x.Id, x.Name, x.Details?.DebitorNo, x.Details?.CrmUrl);
-    private static ProjectResponse Map(Project x) => new(x.Id, x.Name, x.CustomerId, x.Details?.ShortKey, x.Details?.CrmLink, x.Details?.CrmUrl, x.Details?.InternalOrderNumber, x.Details?.CustomerOrderNumber, x.Details?.DefaultAssignee);
+    private static ProjectResponse Map(Project x) => new(x.Id, x.Name, x.CustomerId, x.Details?.ShortKey, x.Details?.CrmLink, x.Details?.CrmUrl, x.Details?.InternalOrderNumber, x.Details?.CustomerOrderNumber, x.Details?.DefaultAssigneeId);
     private static DeliverableResponse Map(Deliverable x, double taskEstimateHours)
     {
         var automatic = x.Details?.IsEstimateAutomatic ?? true;
@@ -68,6 +68,11 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
         if (!await db.Customers.AnyAsync(x => x.Id == request.CustomerId, ct)) return null;
         var entity = id is null ? new Project() : await db.Projects.Include(x => x.Details).FirstOrDefaultAsync(x => x.Id == id, ct);
         if (entity is null) return null;
+        if (request.HasDefaultAssignee)
+            throw new HierarchyValidationException("Use defaultAssigneeId instead of defaultAssignee.");
+        if (request.HasDefaultAssigneeId &&
+            !await assignees.IsValidAsync(request.DefaultAssigneeId, entity.Details?.DefaultAssigneeId, ct))
+            throw new HierarchyValidationException("The selected default assignee is unavailable.");
         var previousCustomerId = entity.CustomerId;
         var parentChanged = id is not null && previousCustomerId != request.CustomerId;
         var key = request.ShortKey.ToUpperInvariant();
@@ -83,7 +88,8 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
         entity.Details.CrmUrl = Clean(request.CrmUrl);
         entity.Details.InternalOrderNumber = Clean(request.InternalOrderNumber);
         entity.Details.CustomerOrderNumber = Clean(request.CustomerOrderNumber);
-        entity.Details.DefaultAssignee = Clean(request.DefaultAssignee);
+        if (request.HasDefaultAssigneeId)
+            entity.Details.DefaultAssigneeId = request.DefaultAssigneeId;
         if (id is null)
         {
             db.Projects.Add(entity);

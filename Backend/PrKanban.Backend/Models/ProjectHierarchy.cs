@@ -45,6 +45,7 @@ public sealed class ProjectDetails
     public string? InternalOrderNumber { get; set; }
     public string? CustomerOrderNumber { get; set; }
     public string? DefaultAssignee { get; set; }
+    public string? DefaultAssigneeId { get; set; }
 }
 
 public sealed class DeliverableDetails

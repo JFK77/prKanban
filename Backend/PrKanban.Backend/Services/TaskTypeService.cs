@@ -79,22 +79,4 @@ public sealed class TaskTypeService(PrKanbanContext db) : ITaskTypeService
         return TaskTypeResult.LastType;
     }
 
-    public async Task<TaskTypeResult> ImportAsync(ImportTaskTypesRequest request, CancellationToken ct)
-    {
-        if (request.Types is null || request.Types.Count == 0 || request.Types.Any(x => !Valid(x)) ||
-            request.Types.Select(x => x.Name).Distinct(StringComparer.Ordinal).Count() != request.Types.Count)
-            return TaskTypeResult.Invalid;
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        foreach (var item in request.Types)
-        {
-            var path = JsonSerializer.Serialize(item.Path);
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "TaskTypeDefinitions" ("Name", "Color", "PathJson")
-                VALUES ({item.Name}, {item.Color}, {path})
-                ON CONFLICT ("Name") DO UPDATE SET "Color" = excluded."Color", "PathJson" = excluded."PathJson";
-                """, ct);
-        }
-        await transaction.CommitAsync(ct);
-        return TaskTypeResult.Success;
-    }
 }

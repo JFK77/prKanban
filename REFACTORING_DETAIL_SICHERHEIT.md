@@ -64,7 +64,7 @@ Proxy wiederherstellen; TLS nicht abschalten.
 `wwwroot`-API-Client/Module, Admin-UI sowie API-/Browser-Tests.
 
 **Teilstand:** Eine mit Development-OpenAPI abgeglichene Matrix prüft die CSRF-
-Ablehnung für fehlende und ungültige Tokens auf allen 47 aktuellen Schreiboperationen;
+Ablehnung für fehlende und ungültige Tokens auf allen 50 aktuellen Schreiboperationen;
 gültige Tokens sind für diese Operationen anhand konkreter Handler-Antworten auf
 isolierten Daten geprüft. Minimal-APIs sind jetzt ebenfalls in OpenAPI enthalten.
 Die Sitzungsprüfung unterscheidet 401 von Server-/Netzwerkfehlern; letztere
