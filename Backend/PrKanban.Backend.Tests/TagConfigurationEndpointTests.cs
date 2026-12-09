@@ -25,13 +25,22 @@ namespace PrKanban.Backend.Tests;
 public sealed class TagConfigurationEndpointTests
 {
     [Fact]
-    public async Task ReadRolesAdminWritesAndAntiforgeryAreEnforced()
+    public async Task ProjectLeadWritesAndAntiforgeryAreEnforced()
     {
         await using var database = await TestDatabase.CreateAsync();
         const string rawSource = "  {\"legacy\":\"ä\"}\n";
         database.Context.BoardConfigs.Add(new PrKanban.Models.BoardConfig
         {
             Id = "legacy-config", UserId = "user", TagsConfigJson = rawSource
+        });
+        database.Context.Customers.Add(new PrKanban.Models.Customer { Id = "customer", Name = "Customer" });
+        database.Context.Projects.AddRange(
+            new PrKanban.Models.Project { Id = "one", Name = "One", CustomerId = "customer" },
+            new PrKanban.Models.Project { Id = "two", Name = "Two", CustomerId = "customer" });
+        database.Context.ProjectBoardLeads.Add(new PrKanban.Models.ProjectBoardLead { ProjectId = "one", UserId = "user" });
+        database.Context.ProjectBoardColumns.Add(new PrKanban.Models.ProjectBoardColumn
+        {
+            Id = "one-todo", ProjectId = "one", Name = "To Do", MasterColumnName = "ToDo"
         });
         await database.Context.SaveChangesAsync();
         database.Context.ChangeTracker.Clear();
@@ -44,6 +53,9 @@ public sealed class TagConfigurationEndpointTests
         builder.Services.AddControllers().AddApplicationPart(typeof(TagConfigurationsController).Assembly);
         builder.Services.AddSingleton<PrKanbanContext>(database.Context);
         builder.Services.AddScoped<ITagConfigurationService, TagConfigurationService>();
+        builder.Services.AddScoped<ITaskTypeService, TaskTypeService>();
+        builder.Services.AddScoped<ITaskMoveService, TaskMoveService>();
+        builder.Services.AddScoped<IProjectBoardService, ProjectBoardService>();
 
         await using var app = builder.Build();
         app.UseAuthentication();
@@ -108,46 +120,52 @@ public sealed class TagConfigurationEndpointTests
         Assert.Equal(rawSource, (await database.Context.BoardConfigs.AsNoTracking().SingleAsync()).TagsConfigJson);
         var create = new SaveTagConfigurationRequest { Name = "Shared", Color = "#123456" };
         Assert.Equal(HttpStatusCode.BadRequest,
-            (await client.PostAsJsonAsync("/api/v1/tags", create)).StatusCode);
+            (await client.PostAsJsonAsync("/api/v1/project-boards/one/tags", create)).StatusCode);
+        SetRole(client, "User");
         var token = await GetRequestToken(client);
-        using var adminWrite = new HttpRequestMessage(HttpMethod.Post, "/api/v1/tags")
+        using var leadWrite = new HttpRequestMessage(HttpMethod.Post, "/api/v1/project-boards/one/tags")
         {
             Content = JsonContent.Create(create)
         };
-        adminWrite.Headers.Add("X-CSRF-TOKEN", token);
-        var created = await client.SendAsync(adminWrite);
+        leadWrite.Headers.Add("X-CSRF-TOKEN", token);
+        var created = await client.SendAsync(leadWrite);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         Assert.NotNull(created.Headers.Location);
 
-        SetRole(client, "User");
         token = await GetRequestToken(client);
-        using var forbiddenWrite = new HttpRequestMessage(HttpMethod.Delete, "/api/v1/tags?name=Shared");
+        using var forbiddenWrite = new HttpRequestMessage(HttpMethod.Post, "/api/v1/project-boards/two/tags")
+        {
+            Content = JsonContent.Create(create)
+        };
         forbiddenWrite.Headers.Add("X-CSRF-TOKEN", token);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(forbiddenWrite)).StatusCode);
 
-        SetRole(client, "Admin");
         token = await GetRequestToken(client);
-        using var conflictImport = new HttpRequestMessage(HttpMethod.Post, "/api/v1/tags/import")
+        using var createType = new HttpRequestMessage(HttpMethod.Post, "/api/v1/project-boards/one/task-types")
         {
-            Content = JsonContent.Create(new ImportTagConfigurationsRequest
+            Content = JsonContent.Create(new SaveTaskTypeRequest
             {
-                Configurations =
-                [
-                    new SaveTagConfigurationRequest { Name = "New", Color = "#654321" },
-                    new SaveTagConfigurationRequest { Name = "Shared", Color = "#FFFFFF" }
-                ]
+                Name = "Bug", Color = "#123456", Path = ["one-todo"]
             })
         };
-        conflictImport.Headers.Add("X-CSRF-TOKEN", token);
-        var conflict = await client.SendAsync(conflictImport);
-        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
-        using var problem = JsonDocument.Parse(await conflict.Content.ReadAsStringAsync());
-        Assert.Equal("ImportConflict", problem.RootElement.GetProperty("code").GetString());
-        Assert.Equal("Shared", problem.RootElement.GetProperty("conflictingNames")[0].GetString());
-        Assert.DoesNotContain(await database.Context.TagConfigurations.ToListAsync(), tag => tag.Name == "New");
+        createType.Headers.Add("X-CSRF-TOKEN", token);
+        Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(createType)).StatusCode);
+        using var typeList = JsonDocument.Parse(await client.GetStringAsync("/api/v1/task-types"));
+        var type = Assert.Single(typeList.RootElement.EnumerateArray());
+        Assert.Equal("one", type.GetProperty("projectId").GetString());
+        Assert.Equal("one-todo", type.GetProperty("path")[0].GetString());
+
+        SetRole(client, "Admin");
+        token = await GetRequestToken(client);
+        using var globalWrite = new HttpRequestMessage(HttpMethod.Post, "/api/v1/tags")
+        {
+            Content = JsonContent.Create(create)
+        };
+        globalWrite.Headers.Add("X-CSRF-TOKEN", token);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.SendAsync(globalWrite)).StatusCode);
 
         token = await GetRequestToken(client);
-        using var update = new HttpRequestMessage(HttpMethod.Put, "/api/v1/tags?name=Shared")
+        using var update = new HttpRequestMessage(HttpMethod.Put, "/api/v1/project-boards/one/tags?name=Shared")
         {
             Content = JsonContent.Create(new SaveTagConfigurationRequest
             {
@@ -158,7 +176,7 @@ public sealed class TagConfigurationEndpointTests
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(update)).StatusCode);
 
         token = await GetRequestToken(client);
-        using var delete = new HttpRequestMessage(HttpMethod.Delete, "/api/v1/tags?name=Shared");
+        using var delete = new HttpRequestMessage(HttpMethod.Delete, "/api/v1/project-boards/one/tags?name=Shared");
         delete.Headers.Add("X-CSRF-TOKEN", token);
         Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(delete)).StatusCode);
         await app.StopAsync();
@@ -191,7 +209,7 @@ public sealed class TagConfigurationEndpointTests
                 return Task.FromResult(AuthenticateResult.NoResult());
             var claims = new[]
             {
-                new Claim(ClaimTypes.NameIdentifier, "test-user"),
+                new Claim(ClaimTypes.NameIdentifier, "user"),
                 new Claim(ClaimTypes.Role, role.ToString())
             };
             var identity = new ClaimsIdentity(claims, Scheme.Name);

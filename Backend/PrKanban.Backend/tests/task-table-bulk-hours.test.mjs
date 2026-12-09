@@ -58,7 +58,7 @@ function harness(initial, failureId = null, assigneeDirectory = []) {
         window, document, parseHoursInput, formatHoursValue, parseTableHoursInput,
         selectedTableTasks: selected, tasks, assignees: assigneeDirectory, assigneesAvailable: true,
         assigneeLabel: (users, id, label) => assigneeLabel(users, id, label),
-        assigneeOptions, workflowPaths: {}, tagsConfig: {},
+        assigneeOptions, projectTypes: () => ({}), projectTags: () => ({}),
         tableBulkBusy: false, tableInlineBusy: false, taskDataStatus: 'ready',
         tableUserId: () => 'user', activeProjectBoardId: '', ensureAuthenticatedOrToast: () => true,
         closeTableBulkFlyouts() {}, renderBoard() {}, normalizeTaskFromAPI: value => value,

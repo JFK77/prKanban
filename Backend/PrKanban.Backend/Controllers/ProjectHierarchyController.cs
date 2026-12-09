@@ -109,7 +109,11 @@ public sealed class ProjectHierarchyController(IProjectHierarchyService hierarch
             (kind != "customers" && string.IsNullOrWhiteSpace(request.ParentId)))
             return BadRequest(new ProblemDetails { Status = 400, Title = "Invalid hierarchy parent." });
 
-        var moved = await hierarchy.MoveAsync(kind, id, request.ParentId, request.Index, ct);
-        return moved ? Ok(new { success = true }) : NotFound();
+        try
+        {
+            var moved = await hierarchy.MoveAsync(kind, id, request.ParentId, request.Index, ct);
+            return moved ? Ok(new { success = true }) : NotFound();
+        }
+        catch (HierarchyConflictException e) { return ConflictResult(e); }
     }
 }

@@ -435,9 +435,16 @@ const ProjectBoardAPI = {
       if (!response.ok) throw new Error(`Project board request failed (${response.status})`);
       return null;
     }
-    const data = await response.json();
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch { if (response.ok) throw new Error('Invalid project board response'); }
+    }
     if (!response.ok) {
-      throw new Error(data.detail || data.title || data.error?.message || `Project board request failed (${response.status})`);
+      const error = new Error(data?.detail || data?.title || data?.error?.message || `Project board request failed (${response.status})`);
+      error.code = data?.code;
+      error.status = response.status;
+      throw error;
     }
     return data;
   },
@@ -467,6 +474,26 @@ const ProjectBoardAPI = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ columnIds })
     });
+  },
+  getTaskTypes(projectId) { return this.request(projectId, '/task-types'); },
+  createTaskType(projectId, type) {
+    return this.request(projectId, '/task-types', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(type) });
+  },
+  updateTaskType(projectId, name, type) {
+    return this.request(projectId, `/task-types?name=${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(type) });
+  },
+  deleteTaskType(projectId, name) {
+    return this.request(projectId, `/task-types?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+  },
+  getTags(projectId) { return this.request(projectId, '/tags'); },
+  createTag(projectId, tag) {
+    return this.request(projectId, '/tags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tag) });
+  },
+  updateTag(projectId, name, tag) {
+    return this.request(projectId, `/tags?name=${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tag) });
+  },
+  deleteTag(projectId, name) {
+    return this.request(projectId, `/tags?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
   },
   setLeads(projectId, userIds) {
     return this.request(projectId, '/leads', {
@@ -528,12 +555,8 @@ const TaskCommentAPI = {
 };
 
 const TaskTypeAPI = {
-  async request(path = '', options = {}) {
-    const response = await window.apiFetch(`${API_BASE}/task-types${path}`, {
-      credentials: 'include',
-      ...options,
-      headers: options.body ? { 'Content-Type': 'application/json' } : {}
-    });
+  async request() {
+    const response = await window.apiFetch(`${API_BASE}/task-types`, { credentials: 'include' });
     if (!response.ok) {
       const contentType = response.headers.get('content-type') || '';
       const details = contentType.includes('json') ? await response.json() : null;
@@ -541,24 +564,16 @@ const TaskTypeAPI = {
       error.code = details?.code;
       throw error;
     }
-    if (options.method && options.method !== 'GET') return;
     const data = await response.json();
     if (!Array.isArray(data)) throw new Error('Invalid task types response');
     return data;
   },
   getTypes() { return this.request(); },
-  create(type) { return this.request('', { method: 'POST', body: JSON.stringify(type) }); },
-  update(name, type) { return this.request(`?name=${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(type) }); },
-  remove(name) { return this.request(`?name=${encodeURIComponent(name)}`, { method: 'DELETE' }); },
 };
 
 const TagAPI = {
-  async request(path = '', options = {}) {
-    const response = await window.apiFetch(`${API_BASE}/tags${path}`, {
-      credentials: 'include',
-      ...options,
-      headers: options.body ? { 'Content-Type': 'application/json' } : {}
-    });
+  async request(path = '') {
+    const response = await window.apiFetch(`${API_BASE}/tags${path}`, { credentials: 'include' });
     if (!response.ok) {
       const contentType = response.headers.get('content-type') || '';
       const details = contentType.includes('json') ? await response.json() : null;
@@ -568,7 +583,6 @@ const TagAPI = {
       error.conflictingNames = details?.conflictingNames;
       throw error;
     }
-    if (options.method && options.method !== 'GET') return;
     const data = await response.json();
     if (path === '/legacy-sources') {
       if (!Array.isArray(data) || data.some(source => !source ||
@@ -585,10 +599,6 @@ const TagAPI = {
   },
   getTags() { return this.request(); },
   getLegacySources() { return this.request('/legacy-sources'); },
-  create(tag) { return this.request('', { method: 'POST', body: JSON.stringify(tag) }); },
-  update(name, tag) { return this.request(`?name=${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(tag) }); },
-  remove(name) { return this.request(`?name=${encodeURIComponent(name)}`, { method: 'DELETE' }); },
-  importTags(configurations) { return this.request('/import', { method: 'POST', body: JSON.stringify({ configurations }) }); }
 };
 
 const AssigneeAPI = {

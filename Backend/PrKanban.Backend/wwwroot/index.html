@@ -6,15 +6,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title data-i18n="board.pageTitle">Dynamic Multi-Level Kanban Board</title>
-    <link rel="stylesheet" href="/assets/tailwind.css?v=6">
+    <link rel="stylesheet" href="/assets/tailwind.css?v=7">
     <script src="theme.js?v=1"></script>
     <!-- FontAwesome for icons -->
     <link rel="stylesheet" href="/assets/fontawesome/css/all.min.css?v=1">
     <!-- API Client (must load before other scripts) -->
-    <script src="api-client.js?v=auth-5"></script>
+    <script src="api-client.js?v=project-config-2"></script>
     <script src="i18n.js?v=csrf-1" defer></script>
     <link rel="stylesheet" href="hierarchy.css?v=table-inline-1">
-    <script src="hierarchy.js?v=assignee-1" defer></script>
+    <script src="hierarchy.js?v=project-config-1" defer></script>
     <script src="view-tabs.js?v=deep-links-1" defer></script>
     <script>
         // Initialization callback that module script will call
@@ -84,7 +84,7 @@
             </button>
             <div id="board-header-actions" class="flex flex-wrap items-center gap-2">
             <button id="project-board-manage-button" type="button" data-board-action="open-project-manager" class="hidden bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold px-3 py-2 rounded-lg">
-                <i class="fa-solid fa-table-columns mr-1.5" aria-hidden="true"></i><span data-i18n="projectBoard.manage">Spalten verwalten</span>
+                <i class="fa-solid fa-table-columns mr-1.5" aria-hidden="true"></i><span id="project-board-manage-label">Projektboard verwalten</span>
             </button>
             <button data-board-action="add-task" class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-lg flex items-center justify-center gap-2 transition-all">
                 <i class="fa-solid fa-plus" aria-hidden="true"></i> <span data-i18n="board.addTask">Task hinzufügen</span>
@@ -979,6 +979,17 @@
                         </div>
                     </div>
                     <div id="project-board-column-list" class="space-y-2"></div>
+                    <section class="mt-5 border-t border-slate-200 dark:border-slate-800 pt-4">
+                        <h4 id="project-types-heading" class="text-sm font-bold text-slate-700 dark:text-slate-200">Task-Typen</h4>
+                        <p id="project-types-help" class="text-xs text-slate-500 mt-1">Workflow: zulässige Projektspalten auswählen.</p>
+                        <div id="project-task-types" class="space-y-2 mt-2"></div>
+                        <button id="project-add-type" type="button" class="mt-2 text-sm text-blue-600">+ Task-Typ</button>
+                    </section>
+                    <section class="mt-5 border-t border-slate-200 dark:border-slate-800 pt-4">
+                        <h4 id="project-tags-heading" class="text-sm font-bold text-slate-700 dark:text-slate-200">Tags</h4>
+                        <div id="project-tags" class="space-y-2 mt-2"></div>
+                        <button id="project-add-tag" type="button" class="mt-2 text-sm text-blue-600">+ Tag</button>
+                    </section>
                     <section id="project-board-leads-section" class="hidden mt-5 border-t border-slate-200 dark:border-slate-800 pt-4">
                         <h4 data-i18n="projectBoard.leads" class="text-xs font-bold text-slate-600 dark:text-slate-300 uppercase mb-2">Projektleiter</h4>
                         <div class="flex flex-wrap items-start gap-2">
@@ -1005,7 +1016,7 @@
     <script src="login-modal.js?v=3"></script>
 
 
-    <script type="module" src="board.js?v=12"></script>
+    <script type="module" src="board.js?v=project-config-1"></script>
 
     <!-- LOGIN MODAL DIALOG -->
     <div id="login-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">

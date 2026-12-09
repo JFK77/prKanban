@@ -17,9 +17,9 @@ export function matchesBoardFilters(task, {
     const ownerMatch = selectedFilterAssignees.length === 0 ||
         selectedFilterAssignees.includes(task.assigneeId || '');
     const creatorMatch = selectedFilterCreators.length === 0 || selectedFilterCreators.includes(task.userId);
-    const typeMatch = selectedFilterTypes.length === 0 || selectedFilterTypes.includes(task.taskType);
+    const typeMatch = selectedFilterTypes.length === 0 || selectedFilterTypes.includes(JSON.stringify([task.projectId || '', task.taskType]));
     const tags = Array.isArray(task.tags) ? task.tags : [];
-    const tagMatch = selectedFilterTags.length === 0 || selectedFilterTags.some(tag => tags.includes(tag));
+    const tagMatch = selectedFilterTags.length === 0 || tags.some(tag => selectedFilterTags.includes(JSON.stringify([task.projectId || '', tag])));
     const archiveMatch = showArchived ? task.isArchived === true : task.isArchived !== true;
     return ownerMatch && creatorMatch && typeMatch && tagMatch && archiveMatch;
 }

@@ -563,6 +563,10 @@ namespace PrKanban.Migrations
 
             modelBuilder.Entity("PrKanban.Models.TagConfiguration", b =>
                 {
+                    b.Property<string>("ProjectId")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
@@ -581,7 +585,7 @@ namespace PrKanban.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT");
 
-                    b.HasKey("Name");
+                    b.HasKey("ProjectId", "Name");
 
                     b.ToTable("TagConfigurations", t =>
                         {
@@ -828,6 +832,10 @@ namespace PrKanban.Migrations
 
             modelBuilder.Entity("PrKanban.Models.TaskTypeDefinition", b =>
                 {
+                    b.Property<string>("ProjectId")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
@@ -841,7 +849,7 @@ namespace PrKanban.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
-                    b.HasKey("Name");
+                    b.HasKey("ProjectId", "Name");
 
                     b.ToTable("TaskTypeDefinitions");
                 });
@@ -1107,6 +1115,15 @@ namespace PrKanban.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("PrKanban.Models.TagConfiguration", b =>
+                {
+                    b.HasOne("PrKanban.Models.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PrKanban.Models.Task", b =>
                 {
                     b.HasOne("PrKanban.Models.ApplicationUser", "Assignee")
@@ -1182,6 +1199,15 @@ namespace PrKanban.Migrations
                     b.HasOne("PrKanban.Models.Task", null)
                         .WithMany("StatusHistory")
                         .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PrKanban.Models.TaskTypeDefinition", b =>
+                {
+                    b.HasOne("PrKanban.Models.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

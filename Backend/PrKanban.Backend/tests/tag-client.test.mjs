@@ -5,33 +5,32 @@ import assert from 'node:assert/strict';
 
 const source = await readFile(new URL('../wwwroot/api-client.js', import.meta.url), 'utf8');
 
-test('shared tags use the API and encode names', async () => {
+test('master tags are readable and project tag updates encode project and tag names', async () => {
     const calls = [];
     const window = {};
     const context = { window, fetch: async (url, options) => {
         calls.push({ url, options });
-        return { ok: true, json: async () => [{ name: 'A/B', color: '#123456', sortOrder: 0 }] };
+        const data = [{ name: 'A/B', color: '#123456', sortOrder: 0 }];
+        return { ok: true, json: async () => data, text: async () => JSON.stringify(data) };
     } };
     runInNewContext(source, context);
     window.apiFetch = context.fetch;
     assert.equal((await window.TagAPI.getTags())[0].name, 'A/B');
-    await window.TagAPI.update('A/B', { name: 'A/B', color: '#abcdef', sortOrder: 0 });
-    assert.equal(calls[1].url, '/api/v1/tags?name=A%2FB');
-    await window.TagAPI.importTags([{ name: 'A/B', color: '#abcdef', sortOrder: 0 }]);
-    assert.deepEqual(JSON.parse(calls[2].options.body), {
-        configurations: [{ name: 'A/B', color: '#abcdef', sortOrder: 0 }]
-    });
+    await window.ProjectBoardAPI.updateTag('project/1', 'A/B', { name: 'A/B', color: '#abcdef', sortOrder: 0 });
+    assert.equal(calls[1].url, '/api/v1/project-boards/project%2F1/tags?name=A%2FB');
+    assert.equal(calls[1].options.method, 'PUT');
+    assert.deepEqual(JSON.parse(calls[1].options.body), { name: 'A/B', color: '#abcdef', sortOrder: 0 });
 });
 
 test('tag conflicts and malformed responses are surfaced', async () => {
     const window = {};
-    let response = { ok: false, status: 409, headers: new Headers({ 'Content-Type': 'application/problem+json' }),
-        json: async () => ({ code: 'ImportConflict', title: 'Conflict', conflictingNames: ['Existing'] }) };
+    let response = { ok: false, status: 409,
+        text: async () => JSON.stringify({ code: 'InUse', title: 'Conflict' }) };
     const context = { window, fetch: async () => response };
     runInNewContext(source, context);
     window.apiFetch = context.fetch;
-    await assert.rejects(window.TagAPI.importTags([]), error =>
-        error.code === 'ImportConflict' && error.conflictingNames[0] === 'Existing');
+    await assert.rejects(window.ProjectBoardAPI.deleteTag('project-1', 'Existing'), error =>
+        error.code === 'InUse' && error.status === 409);
     response = { ok: true, json: async () => [{ name: 'Invalid', color: 'red', sortOrder: 0 }] };
     await assert.rejects(window.TagAPI.getTags(), /Invalid shared tag configuration/);
 });

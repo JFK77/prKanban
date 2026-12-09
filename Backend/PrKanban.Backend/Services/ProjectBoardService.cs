@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PrKanban.Data;
 using PrKanban.Models;
+using System.Text.Json;
 using Task = System.Threading.Tasks.Task;
 
 namespace PrKanban.Services;
@@ -84,6 +85,7 @@ public sealed class ProjectBoardService(PrKanbanContext db, ITaskMoveService tas
             (request.ShowSubLanes == true && request.MasterColumnName == MasterBoardColumns.Backlog))
             return new(ProjectBoardResultCode.Invalid);
 
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var column = await db.ProjectBoardColumns.FirstOrDefaultAsync(x => x.ProjectId == projectId && x.Id == columnId, ct);
         if (column is null) return new(ProjectBoardResultCode.NotFound);
         var showSubLanes = request.ShowSubLanes ?? column.ShowSubLanes;
@@ -94,13 +96,17 @@ public sealed class ProjectBoardService(PrKanbanContext db, ITaskMoveService tas
             var hasTasks = await db.ProjectBoardTaskPositions.AnyAsync(x => x.ProjectBoardColumnId == column.Id, ct);
             var isLastMappedColumn = !await db.ProjectBoardColumns.AnyAsync(
                 x => x.ProjectId == projectId && x.MasterColumnName == column.MasterColumnName && x.Id != column.Id, ct);
-            if (hasTasks || isLastMappedColumn) return new(ProjectBoardResultCode.Conflict);
+            var paths = await db.TaskTypeDefinitions.Where(x => x.ProjectId == projectId)
+                .Select(x => x.PathJson).ToListAsync(ct);
+            if (hasTasks || isLastMappedColumn || paths.Any(path => !ProjectWorkflow.TryReadPath(path, out var ids) || ids.Contains(column.Id)))
+                return new(ProjectBoardResultCode.Conflict);
         }
 
         column.Name = request.Name.Trim();
         column.MasterColumnName = request.MasterColumnName;
         column.ShowSubLanes = showSubLanes;
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return new(ProjectBoardResultCode.Success, Map(column));
     }
 
@@ -111,15 +117,20 @@ public sealed class ProjectBoardService(PrKanbanContext db, ITaskMoveService tas
         if (permission != ProjectBoardResultCode.Success)
             return new(permission);
 
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var column = await db.ProjectBoardColumns.FirstOrDefaultAsync(x => x.ProjectId == projectId && x.Id == columnId, ct);
         if (column is null) return new(ProjectBoardResultCode.NotFound);
         var hasTasks = await db.ProjectBoardTaskPositions.AnyAsync(x => x.ProjectBoardColumnId == column.Id, ct);
         var isLastMappedColumn = !await db.ProjectBoardColumns.AnyAsync(
             x => x.ProjectId == projectId && x.MasterColumnName == column.MasterColumnName && x.Id != column.Id, ct);
-        if (hasTasks || isLastMappedColumn) return new(ProjectBoardResultCode.Conflict);
+        var paths = await db.TaskTypeDefinitions.Where(x => x.ProjectId == projectId)
+            .Select(x => x.PathJson).ToListAsync(ct);
+        if (hasTasks || isLastMappedColumn || paths.Any(path => !ProjectWorkflow.TryReadPath(path, out var ids) || ids.Contains(column.Id)))
+            return new(ProjectBoardResultCode.Conflict);
 
         db.ProjectBoardColumns.Remove(column);
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return new(ProjectBoardResultCode.Success, true);
     }
 
@@ -221,20 +232,10 @@ public sealed class ProjectBoardService(PrKanbanContext db, ITaskMoveService tas
     }
 
     public async Task EnsureTaskPositionAsync(
-        PrKanban.Models.Task task, string projectId, string masterColumnName, CancellationToken ct)
+        PrKanban.Models.Task task, string projectId, string masterColumnName, CancellationToken ct, bool validateTags = true)
     {
         var masterName = MasterBoardColumns.Normalize(masterColumnName);
-        await EnsureDefaultColumnsAsync(projectId, ct);
-        var targetColumn = db.ProjectBoardColumns.Local
-            .Where(x => x.ProjectId == projectId && x.MasterColumnName == masterName)
-            .OrderBy(x => x.SortOrder).ThenBy(x => x.Id)
-            .FirstOrDefault();
-        targetColumn ??= await db.ProjectBoardColumns
-            .Where(x => x.ProjectId == projectId && x.MasterColumnName == masterName)
-            .OrderBy(x => x.SortOrder).ThenBy(x => x.Id)
-            .FirstOrDefaultAsync(ct);
-        if (targetColumn is null)
-            throw new InvalidOperationException($"Project {projectId} has no column mapped to {masterName}.");
+        var targetColumn = await ProjectWorkflow.FindAllowedColumnAsync(db, task, projectId, masterName, ct, validateTags);
 
         var position = task.ProjectBoardPosition ??
             await db.ProjectBoardTaskPositions.FirstOrDefaultAsync(x => x.TaskId == task.Id, ct);
@@ -244,6 +245,7 @@ public sealed class ProjectBoardService(PrKanbanContext db, ITaskMoveService tas
             task.ProjectBoardPosition = position;
             db.ProjectBoardTaskPositions.Add(position);
         }
+
         position.ProjectBoardColumnId = targetColumn.Id;
         position.SortOrder = await NextTaskOrderAsync(targetColumn.Id, ct);
     }
@@ -277,4 +279,59 @@ public sealed class ProjectBoardService(PrKanbanContext db, ITaskMoveService tas
 
     private static ProjectBoardColumnResponse Map(ProjectBoardColumn column) =>
         new(column.Id, column.Name, column.MasterColumnName, column.SortOrder, column.ShowSubLanes);
+}
+
+internal static class ProjectWorkflow
+{
+    internal static bool TryReadPath(string path, out string[] ids)
+    {
+        ids = Array.Empty<string>();
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<string[]>(path);
+            if (parsed is null || parsed.Any(string.IsNullOrWhiteSpace)) return false;
+            ids = parsed;
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    internal static bool Allows(TaskTypeDefinition type, ProjectBoardColumn column) =>
+        column.MasterColumnName == MasterBoardColumns.Backlog ||
+        (TryReadPath(type.PathJson, out var ids) && ids.Contains(column.Id, StringComparer.Ordinal));
+
+    internal static async Task<TaskTypeDefinition?> FindTypeAsync(
+        PrKanbanContext db, string projectId, string? name, CancellationToken ct) =>
+        await db.TaskTypeDefinitions.FirstOrDefaultAsync(x => x.ProjectId == projectId && x.Name == name, ct);
+
+    internal static async Task<string?> ValidateAssignmentAsync(
+        PrKanbanContext db, string projectId, string? typeName, IEnumerable<string> tags, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(typeName) || await FindTypeAsync(db, projectId, typeName, ct) is null)
+            return $"Task type '{typeName}' is not available in project '{projectId}'.";
+        var requested = tags.Distinct(StringComparer.Ordinal).ToArray();
+        var available = await db.TagConfigurations.Where(x => x.ProjectId == projectId && requested.Contains(x.Name))
+            .Select(x => x.Name).ToListAsync(ct);
+        var missing = requested.Where(x => !available.Contains(x, StringComparer.Ordinal)).ToArray();
+        return missing.Length == 0 ? null : $"Tags not available in project '{projectId}': {string.Join(", ", missing)}.";
+    }
+
+    internal static async Task<ProjectBoardColumn> FindAllowedColumnAsync(
+        PrKanbanContext db, PrKanban.Models.Task task, string projectId, string masterName, CancellationToken ct, bool validateTags = true)
+    {
+        var error = await ValidateAssignmentAsync(db, projectId, task.TaskType,
+            validateTags ? task.Tags : Array.Empty<string>(), ct);
+        if (error is not null)
+            throw new HierarchyConflictException("PROJECT_ASSIGNMENT_CONFLICT", $"Task '{task.Id}': {error}");
+        var type = (await FindTypeAsync(db, projectId, task.TaskType, ct))!;
+        var columns = await db.ProjectBoardColumns
+            .Where(x => x.ProjectId == projectId && x.MasterColumnName == masterName)
+            .OrderBy(x => x.SortOrder).ThenBy(x => x.Id).ToListAsync(ct);
+        columns.AddRange(db.ProjectBoardColumns.Local.Where(x => x.ProjectId == projectId &&
+            x.MasterColumnName == masterName && columns.All(c => c.Id != x.Id)));
+        return columns.OrderBy(x => x.SortOrder).ThenBy(x => x.Id)
+            .FirstOrDefault(column => Allows(type, column))
+            ?? throw new HierarchyConflictException("WORKFLOW_CONFLICT",
+                $"Task '{task.Id}' has no allowed column for '{masterName}' in project '{projectId}'.");
+    }
 }

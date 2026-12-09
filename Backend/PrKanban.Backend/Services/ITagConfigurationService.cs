@@ -2,8 +2,8 @@ using System.ComponentModel.DataAnnotations;
 
 namespace PrKanban.Services;
 
-/// <summary>A shared tag definition returned to board clients.</summary>
-public sealed record TagConfigurationResponse(string Name, string Color, int SortOrder);
+/// <summary>A project tag definition returned to board clients.</summary>
+public sealed record TagConfigurationResponse(string ProjectId, string Name, string Color, int SortOrder);
 
 /// <summary>A historical board configuration's unmodified tag configuration source.</summary>
 public sealed record LegacyTagSourceResponse(string ConfigId, string UserId, string TagsConfigJson);
@@ -21,35 +21,22 @@ public sealed record SaveTagConfigurationRequest
     public int SortOrder { get; init; }
 }
 
-/// <summary>Tag definitions explicitly selected by an administrator for import.</summary>
-public sealed record ImportTagConfigurationsRequest
-{
-    [Required, MinLength(1), MaxLength(500)]
-    public required IReadOnlyList<SaveTagConfigurationRequest> Configurations { get; init; }
-}
-
 public enum TagConfigurationResult
 {
     Success,
     Invalid,
     NotFound,
     Duplicate,
-    InUse,
-    ImportConflict
+    InUse
 }
 
-/// <summary>Result of an import, including definitions that conflict with shared values.</summary>
-public sealed record TagConfigurationImportResult(
-    TagConfigurationResult Result,
-    IReadOnlyList<string> ConflictingNames);
-
-/// <summary>Shared tag configuration persistence and administration.</summary>
+/// <summary>Project tag configuration persistence and administration.</summary>
 public interface ITagConfigurationService
 {
     Task<IReadOnlyList<TagConfigurationResponse>> GetAsync(CancellationToken ct);
+    Task<IReadOnlyList<TagConfigurationResponse>> GetAsync(string projectId, CancellationToken ct);
     Task<IReadOnlyList<LegacyTagSourceResponse>> GetLegacySourcesAsync(CancellationToken ct);
-    Task<TagConfigurationResult> CreateAsync(SaveTagConfigurationRequest request, CancellationToken ct);
-    Task<TagConfigurationResult> UpdateAsync(string name, SaveTagConfigurationRequest request, CancellationToken ct);
-    Task<TagConfigurationResult> DeleteAsync(string name, CancellationToken ct);
-    Task<TagConfigurationImportResult> ImportAsync(ImportTagConfigurationsRequest request, CancellationToken ct);
+    Task<TagConfigurationResult> CreateAsync(string projectId, SaveTagConfigurationRequest request, CancellationToken ct);
+    Task<TagConfigurationResult> UpdateAsync(string projectId, string name, SaveTagConfigurationRequest request, CancellationToken ct);
+    Task<TagConfigurationResult> DeleteAsync(string projectId, string name, CancellationToken ct);
 }

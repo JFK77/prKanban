@@ -5,21 +5,22 @@ import assert from 'node:assert/strict';
 
 const source = await readFile(new URL('../wwwroot/api-client.js', import.meta.url), 'utf8');
 
-test('task-type client shares definitions and safely encodes names', async () => {
+test('task-type client reads master definitions and encodes project and type names for updates', async () => {
     const calls = [];
     const window = {};
     const context = {
         window,
         fetch: async (url, options) => {
             calls.push({ url, options });
-            return { ok: true, json: async () => [{ name: 'A/B', color: '#123456', path: ['ToDo', 'Done'] }] };
+            const data = [{ name: 'A/B', color: '#123456', path: ['column-id'] }];
+            return { ok: true, json: async () => data, text: async () => JSON.stringify(data) };
         }
     };
     runInNewContext(source, context);
     window.apiFetch = context.fetch;
     assert.equal((await window.TaskTypeAPI.getTypes())[0].name, 'A/B');
-    await window.TaskTypeAPI.update('A/B', { name: 'C', color: '#123456', path: ['ToDo', 'Done'] });
-    assert.equal(calls[1].url, '/api/v1/task-types?name=A%2FB');
+    await window.ProjectBoardAPI.updateTaskType('project/1', 'A/B', { name: 'C', color: '#123456', path: ['column-id'] });
+    assert.equal(calls[1].url, '/api/v1/project-boards/project%2F1/task-types?name=A%2FB');
     assert.equal(calls[1].options.method, 'PUT');
     assert.equal(calls[1].options.credentials, 'include');
 });
@@ -31,7 +32,7 @@ test('task-type client reports API and malformed response errors', async () => {
     const context = { window, fetch: async () => response };
     runInNewContext(source, context);
     window.apiFetch = context.fetch;
-    await assert.rejects(window.TaskTypeAPI.remove('A'), error => error.code === 'InUse');
+    await assert.rejects(window.TaskTypeAPI.getTypes(), error => error.code === 'InUse');
     response = { ok: true, json: async () => ({}) };
     await assert.rejects(window.TaskTypeAPI.getTypes(), /Invalid task types response/);
 });

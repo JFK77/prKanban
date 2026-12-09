@@ -22,7 +22,7 @@ export function createTaskCardRenderer({
         card.setAttribute('draggable', !task.isArchived); // Disable drag for archived cards
         card.setAttribute('data-task-id', task.id);
 
-        const typeColor = task.taskTypeColor || getTaskTypeColor(task.taskType);
+        const typeColor = getTaskTypeColor(task.taskType, task.projectId);
         card.style.borderLeft = `4px solid ${typeColor}`;
 
         card.addEventListener('dragstart', e => handleDragStart(e, task.id));
@@ -31,7 +31,7 @@ export function createTaskCardRenderer({
 
         let tagsHtml = '';
         if (task.tags && task.tags.length > 0) {
-            const tagsConfig = getTagsConfig();
+            const tagsConfig = getTagsConfig(task.projectId);
             tagsHtml = `<div class="flex flex-wrap gap-1 mt-2">${task.tags.map(tag => {
                 const colHex = safeTagColor(tagsConfig[tag]);
                 return `<span class="border text-[9px] px-1.5 py-0.5 rounded font-bold" style="background-color: ${colHex}20; color: ${colHex}; border-color: ${colHex}40">${escapeHtml(tag)}</span>`;

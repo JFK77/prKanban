@@ -164,21 +164,15 @@ namespace PrKanban.Controllers
                 return BadRequest(new ProblemDetails { Status = 400, Title = "The selected assignee is unavailable." });
 
             await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            var taskType = string.IsNullOrWhiteSpace(request.TaskType) ? "task" : request.TaskType;
+            var assignmentError = await ProjectWorkflow.ValidateAssignmentAsync(
+                _context, deliverable.ProjectId, taskType, request.Tags ?? Array.Empty<string>(), cancellationToken);
+            if (assignmentError is not null)
+                return BadRequest(new ProblemDetails { Status = 400, Title = "Invalid project assignment.", Detail = assignmentError });
+
             await _context.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE ProjectDetails SET LastTaskNumber = LastTaskNumber + 1 WHERE ProjectId = {deliverable.ProjectId}",
                 cancellationToken);
-            var taskType = string.IsNullOrWhiteSpace(request.TaskType) ? "task" : request.TaskType;
-            if (string.IsNullOrWhiteSpace(request.TaskType))
-            {
-                await _context.Database.ExecuteSqlInterpolatedAsync($"""
-                    INSERT OR IGNORE INTO "TaskTypeDefinitions" ("Name", "Color", "PathJson")
-                    VALUES ({"task"}, {"#64748b"}, {"[\"ToDo\",\"Analysis\",\"InProgress\",\"Done\"]"});
-                    """, cancellationToken);
-            }
-            else if (!await _context.TaskTypeDefinitions.AnyAsync(type => type.Name == taskType, cancellationToken))
-            {
-                return BadRequest(new { success = false, error = new { code = "INVALID_TASK_TYPE", message = "The selected task type no longer exists. Reload the board." } });
-            }
             var taskNumberSequence = await _context.Database
                 .SqlQuery<int>($"SELECT LastTaskNumber AS Value FROM ProjectDetails WHERE ProjectId = {deliverable.ProjectId}")
                 .SingleAsync(cancellationToken);
@@ -196,8 +190,16 @@ namespace PrKanban.Controllers
                     cancellationToken);
                 if (requestedProjectColumn is null)
                     return BadRequest(new ProblemDetails { Status = 400, Title = "The selected project-board column is invalid." });
+                var type = (await ProjectWorkflow.FindTypeAsync(_context, deliverable.ProjectId, taskType, cancellationToken))!;
+                if (!ProjectWorkflow.Allows(type, requestedProjectColumn))
+                    return BadRequest(new ProblemDetails { Status = 400, Title = "The selected column is not allowed for this task type." });
                 masterColumnName = requestedProjectColumn.MasterColumnName;
             }
+            if (request.SubColumnName is not null &&
+                (masterColumnName == MasterBoardColumns.Backlog
+                    ? request.SubColumnName != MasterBoardColumns.Backlog
+                    : request.SubColumnName is not ("Doing" or "Done")))
+                return BadRequest(new ProblemDetails { Status = 400, Title = "Invalid target sub-column." });
             var task = new Task
             {
                 Id = $"{deliverable.Project.Details.ShortKey}-T-{Guid.NewGuid():N}",
@@ -231,7 +233,11 @@ namespace PrKanban.Controllers
                     }
             };
             if (requestedProjectColumn is null)
-                await _projectBoards.EnsureTaskPositionAsync(task, deliverable.ProjectId, masterColumnName, cancellationToken);
+            {
+                try { await _projectBoards.EnsureTaskPositionAsync(task, deliverable.ProjectId, masterColumnName, cancellationToken); }
+                catch (HierarchyConflictException e)
+                { return BadRequest(new ProblemDetails { Status = 400, Title = "Invalid task workflow.", Detail = e.Message }); }
+            }
 
             _context.Tasks.Add(task);
             _context.HierarchyPositions.Add(new HierarchyPosition
@@ -276,13 +282,55 @@ namespace PrKanban.Controllers
             if (request.HasAssigneeId && !await _assignees.IsValidAsync(request.AssigneeId, task.AssigneeId, cancellationToken))
                 return BadRequest(new ProblemDetails { Status = 400, Title = "The selected assignee is unavailable." });
 
-            if (!string.IsNullOrEmpty(request.TaskType) && request.TaskType != task.TaskType &&
-                !await _context.TaskTypeDefinitions.AnyAsync(type => type.Name == request.TaskType, cancellationToken))
-                return BadRequest(new { success = false, error = new { code = "INVALID_TASK_TYPE", message = "The selected task type no longer exists. Reload the board." } });
-
             var previousProjectId = task.DeliverableAssignment?.Deliverable?.ProjectId;
             var previousMasterColumn = MasterBoardColumns.Normalize(task.ColumnName);
             var projectChanged = false;
+            var targetProjectId = previousProjectId;
+            if (request.DeliverableId != null)
+            {
+                targetProjectId = await _context.Deliverables
+                    .Where(deliverable => deliverable.Id == request.DeliverableId)
+                    .Select(deliverable => deliverable.ProjectId).FirstOrDefaultAsync(cancellationToken);
+                if (targetProjectId is null)
+                    return BadRequest(new { success = false, error = new { code = "INVALID_DELIVERABLE", message = "A valid deliverable is required." } });
+            }
+            var targetTypeName = string.IsNullOrEmpty(request.TaskType) ? task.TaskType : request.TaskType;
+            var targetTags = request.Tags ?? task.Tags;
+            var targetMaster = string.IsNullOrEmpty(request.ColumnName)
+                ? previousMasterColumn : MasterBoardColumns.Normalize(request.ColumnName);
+            if (request.SubColumnName is not null &&
+                (targetMaster == MasterBoardColumns.Backlog
+                    ? request.SubColumnName != MasterBoardColumns.Backlog
+                    : request.SubColumnName is not ("Doing" or "Done")))
+                return BadRequest(new ProblemDetails { Status = 400, Title = "Invalid target sub-column." });
+            if (targetProjectId is null && (request.TaskType is not null || request.Tags is not null))
+                return BadRequest(new ProblemDetails { Status = 400, Title = "Assign a project before selecting a task type or tags." });
+            if (targetProjectId is not null)
+            {
+                var tagsToValidate = targetProjectId == previousProjectId
+                    ? targetTags.Except(task.Tags, StringComparer.Ordinal) : targetTags;
+                var assignmentError = await ProjectWorkflow.ValidateAssignmentAsync(
+                    _context, targetProjectId, targetTypeName, tagsToValidate, cancellationToken);
+                if (assignmentError is not null)
+                    return BadRequest(new ProblemDetails { Status = 400, Title = "Invalid project assignment.", Detail = assignmentError });
+                var type = (await ProjectWorkflow.FindTypeAsync(_context, targetProjectId, targetTypeName, cancellationToken))!;
+                if (targetProjectId == previousProjectId && targetMaster == previousMasterColumn &&
+                    task.ProjectBoardPosition is not null)
+                {
+                    var current = await _context.ProjectBoardColumns.FirstOrDefaultAsync(
+                        column => column.Id == task.ProjectBoardPosition.ProjectBoardColumnId &&
+                            column.ProjectId == targetProjectId && column.MasterColumnName == targetMaster, cancellationToken);
+                    if (current is null || !ProjectWorkflow.Allows(type, current))
+                        return BadRequest(new ProblemDetails { Status = 400, Title = "The current column is not allowed for this task type." });
+                }
+                else
+                {
+                    var prospective = new Task { Id = task.Id, TaskType = targetTypeName, Tags = tagsToValidate.ToArray() };
+                    try { await ProjectWorkflow.FindAllowedColumnAsync(_context, prospective, targetProjectId, targetMaster, cancellationToken); }
+                    catch (HierarchyConflictException e)
+                    { return BadRequest(new ProblemDetails { Status = 400, Title = "Invalid task workflow.", Detail = e.Message }); }
+                }
+            }
             if (request.DeliverableId != null)
             {
                 var targetDeliverable = string.IsNullOrWhiteSpace(request.DeliverableId)
@@ -348,6 +396,8 @@ namespace PrKanban.Controllers
                 task.Customer = request.Customer;
             if (request.Description != null)
                 task.Description = TaskDescriptionSanitizer.Sanitize(request.Description);
+            if (request.Tags != null)
+                task.Tags = request.Tags;
             if (!string.IsNullOrEmpty(request.ColumnName))
                 task.ColumnName = MasterBoardColumns.Normalize(request.ColumnName);
             if (request.SubColumnName != null)
@@ -357,16 +407,14 @@ namespace PrKanban.Controllers
             else if (task.SubColumnName is not ("Doing" or "Done"))
                 task.SubColumnName = "Doing";
             var masterColumnChanged = previousMasterColumn != MasterBoardColumns.Normalize(task.ColumnName);
-            if (task.DeliverableAssignment is not null && (projectChanged || masterColumnChanged))
+            if (task.DeliverableAssignment is not null && (projectChanged || masterColumnChanged || task.ProjectBoardPosition is null))
             {
                 var projectId = await _context.Deliverables
                     .Where(deliverable => deliverable.Id == task.DeliverableAssignment.DeliverableId)
                     .Select(deliverable => deliverable.ProjectId)
                     .FirstAsync(cancellationToken);
-                await _projectBoards.EnsureTaskPositionAsync(task, projectId, task.ColumnName, cancellationToken);
+                await _projectBoards.EnsureTaskPositionAsync(task, projectId, task.ColumnName, cancellationToken, validateTags: projectChanged);
             }
-            if (request.Tags != null)
-                task.Tags = request.Tags;
             if (request.Checklists != null)
                 task.Checklists = request.Checklists;
             if (request.EstimatedHours.HasValue)

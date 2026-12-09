@@ -2,8 +2,8 @@ using System.ComponentModel.DataAnnotations;
 
 namespace PrKanban.Services;
 
-/// <summary>Shared task-type configuration.</summary>
-public sealed record TaskTypeResponse(string Name, string Color, IReadOnlyList<string> Path);
+/// <summary>Project-specific task-type configuration.</summary>
+public sealed record TaskTypeResponse(string ProjectId, string Name, string Color, IReadOnlyList<string> Path);
 
 /// <summary>Task-type name, color and permitted workflow columns.</summary>
 public sealed record SaveTaskTypeRequest
@@ -15,11 +15,12 @@ public sealed record SaveTaskTypeRequest
 
 public enum TaskTypeResult { Success, Invalid, NotFound, Duplicate, InUse, LastType }
 
-/// <summary>Shared task-type persistence and administration.</summary>
+/// <summary>Project-specific task-type persistence and administration.</summary>
 public interface ITaskTypeService
 {
     Task<IReadOnlyList<TaskTypeResponse>> GetAsync(CancellationToken ct);
-    Task<TaskTypeResult> CreateAsync(SaveTaskTypeRequest request, CancellationToken ct);
-    Task<TaskTypeResult> UpdateAsync(string name, SaveTaskTypeRequest request, CancellationToken ct);
-    Task<TaskTypeResult> DeleteAsync(string name, CancellationToken ct);
+    Task<IReadOnlyList<TaskTypeResponse>> GetAsync(string projectId, CancellationToken ct);
+    Task<TaskTypeResult> CreateAsync(string projectId, SaveTaskTypeRequest request, CancellationToken ct);
+    Task<TaskTypeResult> UpdateAsync(string projectId, string name, SaveTaskTypeRequest request, CancellationToken ct);
+    Task<TaskTypeResult> DeleteAsync(string projectId, string name, CancellationToken ct);
 }

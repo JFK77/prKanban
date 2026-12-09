@@ -61,8 +61,8 @@ test('owner, creator, type and any-selected-tag filters combine with AND', () =>
     const filters = {
         selectedFilterAssignees: ['a1'],
         selectedFilterCreators: ['u1'],
-        selectedFilterTypes: ['Bug'],
-        selectedFilterTags: ['blue', 'red'],
+        selectedFilterTypes: [JSON.stringify(['', 'Bug'])],
+        selectedFilterTags: [JSON.stringify(['', 'blue']), JSON.stringify(['', 'red'])],
         showArchived: false
     };
 
@@ -75,10 +75,24 @@ test('empty filter values remain exact matches when explicitly selected', () => 
     const filters = {
         selectedFilterAssignees: [''],
         selectedFilterCreators: ['u1'],
-        selectedFilterTypes: ['Task'],
-        selectedFilterTags: [''],
+        selectedFilterTypes: [JSON.stringify(['', 'Task'])],
+        selectedFilterTags: [JSON.stringify(['', ''])],
         showArchived: false
     };
 
     assert.deepEqual(filterBoardTasks([task], context, filters).map(item => item.id), ['empty-owner']);
+});
+
+test('type and tag filters distinguish identical names in different projects', () => {
+    const tasks = [
+        { id: 'one', projectId: 'p1', taskType: 'Bug', tags: ['red'] },
+        { id: 'two', projectId: 'p2', taskType: 'Bug', tags: ['red'] }
+    ];
+    const context = { activeProjectBoardId: '', activeCustomerId: '', projectBoardOptions: [] };
+    const filters = {
+        ...noFilters,
+        selectedFilterTypes: [JSON.stringify(['p1', 'Bug'])],
+        selectedFilterTags: [JSON.stringify(['p1', 'red'])]
+    };
+    assert.deepEqual(filterBoardTasks(tasks, context, filters).map(task => task.id), ['one']);
 });

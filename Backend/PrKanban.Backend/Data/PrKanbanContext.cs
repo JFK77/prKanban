@@ -163,19 +163,23 @@ namespace PrKanban.Data
             });
             modelBuilder.Entity<TaskTypeDefinition>(entity =>
             {
-                entity.HasKey(x => x.Name);
+                entity.HasKey(x => new { x.ProjectId, x.Name });
+                entity.Property(x => x.ProjectId).IsRequired().HasMaxLength(256);
                 entity.Property(x => x.Name).HasMaxLength(100);
                 entity.Property(x => x.Color).IsRequired().HasMaxLength(7);
                 entity.Property(x => x.PathJson).IsRequired();
+                entity.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
             });
             modelBuilder.Entity<TagConfiguration>(entity =>
             {
-                entity.HasKey(x => x.Name);
+                entity.HasKey(x => new { x.ProjectId, x.Name });
+                entity.Property(x => x.ProjectId).IsRequired().HasMaxLength(256);
                 entity.Property(x => x.Name).IsRequired().HasMaxLength(100);
                 entity.Property(x => x.Color).IsRequired().HasMaxLength(7);
                 entity.Property(x => x.SortOrder).IsRequired();
                 entity.Property(x => x.CreatedAt).IsRequired();
                 entity.Property(x => x.UpdatedAt).IsRequired();
+                entity.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
                 entity.ToTable(t =>
                 {
                     t.HasCheckConstraint(

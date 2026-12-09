@@ -144,44 +144,25 @@ In Progress 3); project-board limits are initially unset.
 - `GET /api/v1/board-wip-limits` - Read all shared limits
 - `PUT /api/v1/board-wip-limits` - Set or clear one column/lane limit
 
-Task-type names, colors and permitted workflow columns are shared in the
-database for all main and project boards. Admins manage them under
-**Administration > Task Types**; Admins and Users can read them. Renaming a
-type updates its tasks atomically. A type in use cannot be deleted: reassign
-its tasks first. Deleting a type never deletes tasks.
+Task types and tags are stored per project, not in browser-local storage.
+Administrators and project-board leads manage them in the project board.
+Task-type workflows contain project column IDs; Backlog is always allowed.
+The master board displays each task using its own project's definitions.
+Identical names in different projects can have different colors and workflows.
+Used tags cannot be renamed or deleted, and task types cannot be deleted while
+in use. A workflow cannot be changed while it would exclude occupied columns.
+Moving a task or deliverable to a different project is rejected if its type,
+tags or current master status cannot be represented in the destination.
 
-The migration retains every existing task type, using a neutral color and full
-workflow when no shared configuration exists, and supplies the original default
-types. Browser-local task-type configurations are no longer read or imported;
-any existing browser storage entries are left untouched.
+The migration copies existing global definitions into each project and maps
+master workflow categories to corresponding project columns. Tasks whose current
+project column is not permitted are moved to that project's Backlog and to
+Backlog on the master board. Back up the database before applying migrations.
 
-- `GET /api/v1/task-types` - Read shared definitions
-- `POST /api/v1/task-types` - Create a definition (Admin)
-- `PUT /api/v1/task-types?name=...` - Update or rename a definition (Admin)
-- `DELETE /api/v1/task-types?name=...` - Delete an unused definition (Admin)
-
-Tag names and colors are shared through `/api/v1/tags`. Admins manage them in
-Administration; Admins and Users can read them. Used tags cannot be renamed or
-deleted until their task assignments are removed. Unknown task tags remain
-visible and are retained when tasks are edited. If the API is unavailable, the
-board shows an error rather than silently using local configuration.
-
-Browser-local tag configurations are no longer read or imported; existing
-browser storage entries are left untouched. Admins can still inspect each
-historical `BoardConfigs.TagsConfigJson` source as its original
-text and preview valid name/color definitions in Administration. Selected
-definitions are imported only after confirmation; a differing name, color or
-order causes a 409 and aborts the whole import. Malformed or unsupported sources
-cannot be imported. Original data is
-never deleted. If the import succeeds but the shared list cannot be reloaded,
-the UI reports the partial success and blocks further imports until page reload.
-
-- `GET /api/v1/tags` - Read shared definitions
+- `GET /api/v1/task-types` and `GET /api/v1/tags` - Read project definitions for the master board
+- `GET /api/v1/project-boards/{projectId}/task-types` and `/tags` - Read one project's definitions
+- `POST`, `PUT` and `DELETE` on those project endpoints - Manage definitions (Admin or project-board lead; `name` query parameter for updates/deletes)
 - `GET /api/v1/tags/legacy-sources` - Inspect historical database sources (Admin)
-- `POST /api/v1/tags` - Create a definition (Admin)
-- `PUT /api/v1/tags?name=...` - Update or rename an unused tag (Admin)
-- `DELETE /api/v1/tags?name=...` - Delete an unused tag (Admin)
-- `POST /api/v1/tags/import` - Import without overwriting conflicts (Admin)
 
 The four board columns can be collapsed independently using their side tabs.
 Their open/closed state is shared across all visible swimlanes and is retained

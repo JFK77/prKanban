@@ -105,7 +105,7 @@ public sealed class ProjectBoardsController(IProjectBoardService boards) : Contr
         ProjectBoardResultCode.Conflict => Conflict(new ProblemDetails
         {
             Status = 409,
-            Title = "The column cannot be changed while it contains tasks or is the last mapping for its master category."
+            Title = "The column cannot be changed while it contains tasks, is used by a workflow, or is the last mapping for its master category."
         }),
         ProjectBoardResultCode.Invalid => BadRequest(new ProblemDetails { Status = 400, Title = "Invalid project board request." }),
         _ => throw new InvalidOperationException($"Unexpected project board result: {code}.")

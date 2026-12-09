@@ -55,11 +55,9 @@ test('login via UI survives a reload', async ({ page, context }) => {
       authRequests.push(new URL(request.url()).pathname);
   });
   await login(page);
-  await createFixture(context.request, '/api/v1/tags', { name: 'Logout tag', color: '#123456', sortOrder: 0 });
   await page.evaluate(() => localStorage.setItem('kanban_tagsConfig', JSON.stringify({ Legacy: '#123456' })));
   await page.reload();
   await expect(page.locator('#auth-user-pill')).toContainText(process.env.BROWSER_TEST_EMAIL);
-  await expect(page.locator('#filter-tags-dropdown')).toContainText('Logout tag');
   await expect(page.locator('#tags-legacy-notice')).toHaveCount(0);
   await expect(page.locator('#auth-logout')).toBeVisible();
   const logout = page.waitForResponse(response =>
@@ -67,7 +65,6 @@ test('login via UI survives a reload', async ({ page, context }) => {
   await page.locator('#auth-logout').click();
   expect((await logout).status()).toBe(200);
   await expect(page.locator('#auth-login')).toBeVisible();
-  await expect(page.locator('#filter-tags-dropdown')).not.toContainText('Logout tag');
   await page.locator('#auth-login').click();
   await page.locator('#login-email').fill(process.env.BROWSER_TEST_EMAIL);
   await page.locator('#login-password').fill(process.env.BROWSER_TEST_PASSWORD);
@@ -472,6 +469,45 @@ test('board and hierarchy views apply the unassigned and archive filters', async
   await expect(treeTask(otherOwner.id)).toHaveCount(0);
 });
 
+test('project manager saves local types and tags to the real backend', async ({ page, context }) => {
+  await login(page);
+  const customer = await createFixture(context.request, '/api/v1/hierarchy/customers', { name: 'Board config customer' });
+  const project = await createFixture(context.request, '/api/v1/hierarchy/projects', {
+    name: 'Board config project', customerId: customer.id, shortKey: 'BCFG'
+  });
+  const deliverable = await createFixture(context.request, '/api/v1/hierarchy/deliverables', {
+    name: 'Board config deliverable', projectId: project.id, budgetHours: 0
+  });
+  await page.reload();
+  await page.evaluate(id => window.selectProjectBoard(id), project.id);
+  await page.locator('#project-board-manage-button').click();
+  await expect(page.locator('#project-add-type')).toBeEnabled();
+  await page.locator('#project-add-type').click();
+  const type = page.locator('#project-task-types > div').last();
+  await type.getByRole('textbox', { name: 'Name' }).fill('Review');
+  await type.getByLabel('To Do', { exact: true }).check();
+  await type.getByRole('button', { name: 'Erstellen' }).click();
+  await expect.poll(() => page.locator('#project-task-types input[type="text"]').evaluateAll(
+    inputs => inputs.map(input => input.value).sort())).toEqual(['Review', 'task']);
+
+  await page.locator('#project-add-tag').click();
+  const tag = page.locator('#project-tags > div').last();
+  await tag.getByRole('textbox', { name: 'Name' }).fill('Local');
+  await tag.getByRole('button', { name: 'Erstellen' }).click();
+  await expect(page.locator('#project-tags input[type="text"]')).toHaveValue('Local');
+
+  const types = await (await context.request.get(`/api/v1/project-boards/${project.id}/task-types`)).json();
+  const board = await (await context.request.get(`/api/v1/project-boards/${project.id}`)).json();
+  expect(types.find(item => item.name === 'Review').path)
+    .toEqual([board.columns.find(column => column.masterColumnName === 'ToDo').id]);
+  const task = (await createFixture(context.request, '/api/v1/tasks', {
+    title: 'Board config task', deliverableId: deliverable.id, taskType: 'Review', tags: ['Local']
+  })).data;
+  await page.reload();
+  await page.evaluate(() => window.selectProjectBoard(''));
+  await expect(page.locator(`.board-task-card[data-task-id="${task.id}"]`)).toContainText('Local');
+});
+
 test('multi-filter dropdowns retain native keyboard, events, translation and stored selections', async ({ page, context }) => {
   await login(page);
   const customer = await createFixture(context.request, '/api/v1/hierarchy/customers', { name: 'Dropdown customer' });
@@ -482,6 +518,7 @@ test('multi-filter dropdowns retain native keyboard, events, translation and sto
     name: 'Dropdown deliverable', projectId: project.id, budgetHours: 0
   });
   const tag = 'Literal <filter> tag';
+  await createFixture(context.request, `/api/v1/project-boards/${project.id}/tags`, { name: tag, color: '#123456', sortOrder: 0 });
   const task = (await createFixture(context.request, '/api/v1/tasks', {
     title: 'Dropdown task', deliverableId: deliverable.id, tags: [tag]
   })).data;
@@ -498,11 +535,11 @@ test('multi-filter dropdowns retain native keyboard, events, translation and sto
   await expect(checkbox).toBeFocused();
   await page.keyboard.press('Space');
   await expect(dropdown).toBeVisible();
-  await expect(page.locator('#filter-tags-label')).toHaveText(tag);
+  await expect(page.locator('#filter-tags-label')).toHaveText(`${tag} — Dropdown project`);
   await expect(page.locator(`.board-task-card[data-task-id="${task.id}"]`)).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kanban_selectedFilterTags')))).toEqual([tag]);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kanban_selectedFilterTags')))).toEqual([JSON.stringify([project.id, tag])]);
   await page.reload();
-  await expect(page.locator('#filter-tags-label')).toHaveText(tag);
+  await expect(page.locator('#filter-tags-label')).toHaveText(`${tag} — Dropdown project`);
   await trigger.click();
   await expect(dropdown.locator('label').filter({ hasText: tag }).locator('input')).toBeChecked();
   await dropdown.locator('button').click();
@@ -511,11 +548,13 @@ test('multi-filter dropdowns retain native keyboard, events, translation and sto
   await page.locator('#filter-type-trigger').click();
   await expect(dropdown).toBeHidden();
   const types = page.locator('#filter-type-dropdown');
-  const typeCheckbox = types.locator('label input').first();
-  const type = await types.locator('label span').first().textContent();
+  const projectType = types.locator('label').filter({ hasText: 'Dropdown project' }).first();
+  const typeCheckbox = projectType.locator('input');
+  const type = await projectType.locator('span').textContent();
   await typeCheckbox.check();
   await expect(page.locator('#filter-type-label')).toHaveText(type);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('kanban_selectedFilterTypes')))).toEqual([type]);
+  const selectedType = await page.evaluate(() => JSON.parse(localStorage.getItem('kanban_selectedFilterTypes'))[0]);
+  expect(JSON.parse(selectedType)[0]).toBe(project.id);
   await page.reload();
   await expect(page.locator('#filter-type-label')).toHaveText(type);
   await page.locator('#filter-type-trigger').click();
@@ -546,7 +585,9 @@ test('filter selections remain intact while authoritative data is loading', asyn
     title: 'Pending filters task', deliverableId: deliverable.id
   })).data;
   const types = await (await context.request.get('/api/v1/task-types')).json();
-  const type = types.find(item => item.name === task.taskType)?.name || types[0].name;
+  const typeName = types.find(item => item.projectId === project.id && item.name === task.taskType)?.name;
+  expect(typeName).toBeTruthy();
+  const type = JSON.stringify([project.id, typeName]);
   const keys = { owner: 'kanban_selectedAssigneeIds', type: 'kanban_selectedFilterTypes' };
   const initial = { owner: ['browser-assignee', 'missing-assignee'], type: [type, 'Missing type'] };
   await page.evaluate(({ keys, initial }) => {
@@ -604,7 +645,9 @@ for (const failingSource of ['tasks', 'types']) {
       title: `Recovery ${failingSource} task`, deliverableId: deliverable.id
     })).data;
     const types = await (await context.request.get('/api/v1/task-types')).json();
-    const type = types.find(item => item.name === task.taskType)?.name || types[0].name;
+    const typeName = types.find(item => item.projectId === project.id && item.name === task.taskType)?.name;
+    expect(typeName).toBeTruthy();
+    const type = JSON.stringify([project.id, typeName]);
     const keys = { owner: 'kanban_selectedAssigneeIds', type: 'kanban_selectedFilterTypes' };
     const initial = { owner: [owner, 'missing-assignee'], type: [type, 'Missing type'] };
     await page.evaluate(({ keys, initial }) => {
@@ -627,15 +670,22 @@ for (const failingSource of ['tasks', 'types']) {
     await expect.poll(() => stored(keys.owner)).toEqual([owner]);
     await expect.poll(() => stored(keys.type)).toEqual([type]);
     await expect(page.locator('#filter-owner-label')).toHaveText('Browser Assignee');
-    await expect(page.locator('#filter-type-label')).toHaveText(type);
+    await expect(page.locator('#filter-type-label')).toContainText(typeName);
   });
 }
 
-test('browser-local tags and task types are ignored without affecting shared configuration', async ({ page, context }) => {
+test('browser-local tags and task types are ignored without affecting project configuration', async ({ page, context }) => {
   await login(page);
-  await createFixture(context.request, '/api/v1/tags', { name: 'Shared tag', color: '#111111', sortOrder: 0 });
-  await createFixture(context.request, '/api/v1/task-types', {
-    name: 'Shared type', color: '#123456', path: ['ToDo', 'Done']
+  const customer = await createFixture(context.request, '/api/v1/hierarchy/customers', { name: 'Local config customer' });
+  const project = await createFixture(context.request, '/api/v1/hierarchy/projects', {
+    name: 'Local config project', customerId: customer.id, shortKey: 'LCFG'
+  });
+  const board = await (await context.request.get(`/api/v1/project-boards/${project.id}`)).json();
+  await createFixture(context.request, `/api/v1/project-boards/${project.id}/tags`, {
+    name: 'Project tag', color: '#111111', sortOrder: 0
+  });
+  await createFixture(context.request, `/api/v1/project-boards/${project.id}/task-types`, {
+    name: 'Project type', color: '#123456', path: [board.columns[0].id]
   });
   const local = {
     tags: { 'Local tag': '#222222' },
@@ -652,190 +702,26 @@ test('browser-local tags and task types are ignored without affecting shared con
   });
   await page.reload();
   await expect(page.locator('#tags-legacy-notice')).toHaveCount(0);
-  await expect(page.locator('#filter-tags-dropdown')).toContainText('Shared tag');
+  await expect(page.locator('#filter-tags-dropdown')).toContainText('Project tag');
   await expect(page.locator('#filter-tags-dropdown')).not.toContainText('Local tag');
   await page.goto('/admin.html');
-  await page.locator('[data-view="tags"]').click();
-  await expect(page.locator('#tags-legacy-import')).toHaveCount(0);
-  await expect.poll(() => page.locator('#tag-manager-list input[type="text"]').evaluateAll(
-    inputs => inputs.map(input => input.value))).toContain('Shared tag');
-  await page.locator('[data-view="types"]').click();
-  await expect(page.locator('#types-legacy-import')).toHaveCount(0);
-  await expect.poll(() => page.locator('#types-manager-list input[type="text"]').evaluateAll(
-    inputs => inputs.map(input => input.value))).toContain('Shared type');
+  await expect(page.locator('[data-view="tags"], [data-view="types"]')).toHaveCount(0);
+  await expect(page.locator('#user-list')).toContainText(process.env.BROWSER_TEST_EMAIL);
+  await page.locator('[data-view="database"]').click();
+  await expect(page.locator('#provider')).toContainText('SQLite');
+  await page.locator('[data-view="translations"]').click();
+  await expect(page.locator('#translations-view')).toBeVisible();
   expect(imports).toEqual([]);
   expect(await page.evaluate(() => ({
     tags: JSON.parse(localStorage.getItem('kanban_tagsConfig')),
     types: JSON.parse(localStorage.getItem('kanban_workflowPaths'))
   }))).toEqual(local);
-  expect((await (await context.request.get('/api/v1/tags')).json()).map(tag => tag.name)).not.toContain('Local tag');
-  expect((await (await context.request.get('/api/v1/task-types')).json()).map(type => type.name)).not.toContain('Local type');
-});
-
-test('admin can inspect historical database tag sources without importing them', async ({ page, context }) => {
-  await login(page);
-  const sources = [
-    { configId: 'config-1', userId: 'user-1', tagsConfigJson: '{invalid historical configuration',
-      message: 'Ungültiges JSON; Import verweigert.' },
-    { configId: 'config-2', userId: 'user-2', tagsConfigJson: '["Not", "a", "tag map"]',
-      message: 'Unbekannte Struktur; erwartet wird ein JSON-Objekt {Tagname: Farbe}. Import verweigert.' },
-    { configId: 'config-3', userId: 'user-3', tagsConfigJson: '{"Invalid color":"red"}',
-      message: 'Ungültige Tag-Namen, Farben oder zu viele Definitionen; Import verweigert.' },
-    { configId: 'config-4', userId: 'user-4', tagsConfigJson: '{"Duplicate":"#123456","Duplicate":"#654321"}',
-      message: 'Doppelte Tag-Namen; Import verweigert.' }
-  ];
-  await page.route('**/api/v1/tags/legacy-sources', route => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify(sources.map(({ configId, userId, tagsConfigJson }) =>
-      ({ configId, userId, tagsConfigJson })))
-  }));
-  const importRequests = [];
-  page.on('request', request => {
-    if (request.method() === 'POST' && request.url().endsWith('/api/v1/tags/import'))
-      importRequests.push(request);
-  });
-  await page.goto('/admin.html');
-  await page.locator('[data-view="tags"]').click();
-  const cards = page.locator('#tags-database-sources article');
-  await expect(cards).toHaveCount(sources.length);
-  for (const [index, item] of sources.entries()) {
-    const source = cards.nth(index);
-    await expect(source.locator('h3')).toContainText(item.configId);
-    await expect(source.locator('h3')).toContainText(item.userId);
-    await expect(source).toContainText(item.message);
-    await expect(source.locator('[data-legacy-import]')).toHaveCount(0);
-    await source.locator('details summary').click();
-    await expect(source.locator('pre')).toHaveText(item.tagsConfigJson);
-  }
-  expect(importRequests).toHaveLength(0);
-  await expect(page.locator('#tags-database-empty')).toBeHidden();
-  const sharedNames = (await (await context.request.get('/api/v1/tags')).json()).map(tag => tag.name);
-  expect(sharedNames).not.toContain('Invalid color');
-});
-
-test('historical tag import previews conflicts and imports only individually selected definitions', async ({ page, context }) => {
-  await login(page);
-  const conflict = 'Legacy shared conflict';
-  const candidate = 'Legacy selected definition';
-  await createFixture(context.request, '/api/v1/tags', { name: conflict, color: '#111111', sortOrder: 0 });
-  const raw = JSON.stringify({ [candidate]: '#123456', [conflict]: '#222222' });
-  await page.route('**/api/v1/tags/legacy-sources', route => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify([{ configId: 'legacy-import-1', userId: 'user-1', tagsConfigJson: raw }])
-  }));
-  const importRequests = [];
-  page.on('request', request => {
-    if (request.method() === 'POST' && request.url().endsWith('/api/v1/tags/import'))
-      importRequests.push(JSON.parse(request.postData()));
-  });
-  await page.goto('/admin.html');
-  await page.locator('[data-view="tags"]').click();
-  const source = page.locator('#tags-database-sources article').first();
-  const importButton = source.locator('[data-legacy-import]');
-  const checkbox = name => source.locator(`input[data-legacy-tag-name="${name}"]`);
-  await expect(source).toContainText(conflict);
-  await expect(source).toContainText('Konflikt mit gemeinsamem Tag');
-  await expect(importButton).toBeDisabled();
-  expect(importRequests).toHaveLength(0);
-
-  await checkbox(candidate).check();
-  await checkbox(conflict).check();
-  await expect(importButton).toBeDisabled();
-  await checkbox(conflict).uncheck();
-  await expect(importButton).toBeEnabled();
-  let confirmation;
-  page.on('dialog', dialog => {
-    confirmation = dialog.message();
-    dialog.accept();
-  });
-  const firstImport = page.waitForResponse(response =>
-    response.url().endsWith('/api/v1/tags/import') && response.request().method() === 'POST');
-  await importButton.click();
-  expect((await firstImport).status()).toBe(200);
-  expect(confirmation).toContain(candidate);
-  expect(confirmation).not.toContain(conflict);
-  expect(importRequests[0].configurations).toEqual([
-    { name: candidate, color: '#123456', sortOrder: 0 }
-  ]);
-  await expect(source.locator('pre')).toHaveText(raw);
-
-  await expect(source).toContainText('Bereits gemeinsam vorhanden');
-  await expect(importButton).toBeDisabled();
-  await checkbox(candidate).check();
-  const repeatImport = page.waitForResponse(response =>
-    response.url().endsWith('/api/v1/tags/import') && response.request().method() === 'POST');
-  await importButton.click();
-  expect((await repeatImport).status()).toBe(200);
-  expect(importRequests[1].configurations).toEqual([
-    { name: candidate, color: '#123456', sortOrder: 0 }
-  ]);
-  await expect(source.locator('pre')).toHaveText(raw);
-  const tags = await (await context.request.get('/api/v1/tags')).json();
-  expect(tags.filter(tag => tag.name === candidate)).toHaveLength(1);
-});
-
-test('successful historical import with failed tag refresh reports partial success and blocks further imports', async ({ page }) => {
-  await login(page);
-  const candidate = 'Partial success tag';
-  let sharedTagGetCount = 0;
-  await page.route('**/api/v1/tags', async route => {
-    if (route.request().method() !== 'GET') return route.continue();
-    sharedTagGetCount++;
-    if (sharedTagGetCount === 1) return route.continue();
-    return route.fulfill({
-      status: 503,
-      contentType: 'application/problem+json',
-      body: JSON.stringify({ title: 'Shared tags unavailable' })
-    });
-  });
-  await page.route('**/api/v1/tags/legacy-sources', route => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify([{
-      configId: 'legacy-partial-success', userId: 'user-1',
-      tagsConfigJson: JSON.stringify({ [candidate]: '#123456' })
-    }])
-  }));
-  const importRequests = [];
-  page.on('request', request => {
-    if (request.method() === 'POST' && request.url().endsWith('/api/v1/tags/import'))
-      importRequests.push(request);
-  });
-  await page.goto('/admin.html');
-  await page.locator('[data-view="tags"]').click();
-  const source = page.locator('#tags-database-sources article').first();
-  await source.locator(`input[data-legacy-tag-name="${candidate}"]`).check();
-  page.on('dialog', dialog => dialog.accept());
-  const importResponse = page.waitForResponse(response =>
-    response.url().endsWith('/api/v1/tags/import') && response.request().method() === 'POST');
-  await source.locator('[data-legacy-import]').click();
-  expect((await importResponse).status()).toBe(200);
-  await expect(page.locator('#status')).toContainText(/Import erfolgreich|Import succeeded/);
-  await expect(page.locator('#status')).toContainText(/Seite neu laden|Reload the page/);
-  await expect(page.locator('#tags-database-reload-required')).toBeVisible();
-  const importButton = source.locator('[data-legacy-import]');
-  await expect(importButton).toBeDisabled();
-  expect(importRequests).toHaveLength(1);
-
-  await source.locator(`input[data-legacy-tag-name="${candidate}"]`).check();
-  await expect(importButton).toBeDisabled();
-  await importButton.evaluate(button => {
-    button.disabled = false;
-    button.click();
-  });
-  expect(importRequests).toHaveLength(1);
-});
-
-test('historical tag source errors are visible instead of appearing empty', async ({ page }) => {
-  await login(page);
-  await page.route('**/api/v1/tags/legacy-sources', route => route.fulfill({
-    status: 503, contentType: 'application/problem+json',
-    body: JSON.stringify({ title: 'Legacy sources unavailable' })
-  }));
-  await page.goto('/admin.html');
-  await page.locator('[data-view="tags"]').click();
-  await expect(page.locator('#tags-database-error')).toContainText('Legacy sources unavailable');
-  await expect(page.locator('#tags-database-empty')).toBeHidden();
-  await expect(page.locator('#tag-form')).toBeVisible();
+  const tags = await (await context.request.get(`/api/v1/project-boards/${project.id}/tags`)).json();
+  const types = await (await context.request.get(`/api/v1/project-boards/${project.id}/task-types`)).json();
+  expect(tags.map(tag => tag.name)).toContain('Project tag');
+  expect(types.map(type => type.name)).toContain('Project type');
+  expect(tags.map(tag => tag.name)).not.toContain('Local tag');
+  expect(types.map(type => type.name)).not.toContain('Local type');
 });
 
 test('unconfigured task tags remain visible and survive editing', async ({ page, context }) => {
@@ -847,9 +733,13 @@ test('unconfigured task tags remain visible and survive editing', async ({ page,
   const deliverable = await createFixture(context.request, '/api/v1/hierarchy/deliverables', {
     name: 'Tag deliverable', projectId: project.id, budgetHours: 0
   });
+  await createFixture(context.request, `/api/v1/project-boards/${project.id}/tags`, {
+    name: 'Unconfigured', color: '#123456', sortOrder: 0
+  });
   const task = (await createFixture(context.request, '/api/v1/tasks', {
     title: 'Unknown tag task', deliverableId: deliverable.id, tags: ['Unconfigured']
   })).data;
+  await page.route('**/api/v1/tags', route => route.fulfill({ json: [] }));
   await page.goto(`/?item=task&id=${encodeURIComponent(task.id)}`);
   await expect(page.locator('#modal-tags-selection')).toContainText('Unconfigured');
   const saved = page.waitForResponse(response =>

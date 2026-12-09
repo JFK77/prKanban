@@ -80,14 +80,28 @@ public sealed class TaskMoveService(PrKanbanContext database) : ITaskMoveService
         var changesMasterColumn = currentColumnName != columnName;
         var projectId = movedTask.DeliverableAssignment?.Deliverable?.ProjectId;
         var targetProjectColumn = targetColumn;
-        if (projectBoardColumnId is null && changesMasterColumn && projectId is not null)
+        if (projectId is not null)
         {
-            targetProjectColumn = await database.ProjectBoardColumns
-                .Where(column => column.ProjectId == projectId && column.MasterColumnName == columnName)
-                .OrderBy(column => column.SortOrder).ThenBy(column => column.Id)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (targetProjectColumn is null)
+            var type = await ProjectWorkflow.FindTypeAsync(database, projectId, movedTask.TaskType, cancellationToken);
+            if (type is null)
                 return TaskMoveResult.InvalidTarget;
+            if (targetColumn is not null)
+            {
+                if (!ProjectWorkflow.Allows(type, targetColumn))
+                    return TaskMoveResult.InvalidTarget;
+            }
+            else
+            {
+                var candidates = await database.ProjectBoardColumns
+                    .Where(column => column.ProjectId == projectId && column.MasterColumnName == columnName)
+                    .OrderBy(column => column.SortOrder).ThenBy(column => column.Id)
+                    .ToListAsync(cancellationToken);
+                targetProjectColumn = candidates.FirstOrDefault(column =>
+                    column.Id == movedTask.ProjectBoardPosition?.ProjectBoardColumnId && ProjectWorkflow.Allows(type, column))
+                    ?? candidates.FirstOrDefault(column => ProjectWorkflow.Allows(type, column));
+                if (targetProjectColumn is null)
+                    return TaskMoveResult.InvalidTarget;
+            }
         }
 
         if (projectBoardColumnId is not null)
@@ -107,7 +121,8 @@ public sealed class TaskMoveService(PrKanbanContext database) : ITaskMoveService
         }
 
         if (targetProjectColumn is not null &&
-            (projectBoardColumnId is not null || changesMasterColumn))
+            (projectBoardColumnId is not null || changesMasterColumn ||
+             movedTask.ProjectBoardPosition?.ProjectBoardColumnId != targetProjectColumn.Id))
         {
             var projectLaneResult = await ReorderProjectLaneAsync(
                 movedTask, targetProjectColumn.Id,

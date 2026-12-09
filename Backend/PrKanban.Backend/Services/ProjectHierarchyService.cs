@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using PrKanban.Data;
 using PrKanban.Models;
+using System.Text.Json;
 
 namespace PrKanban.Services;
 
@@ -94,6 +95,15 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
         {
             db.Projects.Add(entity);
             await projectBoards.EnsureDefaultColumnsAsync(entity.Id, ct);
+            db.TaskTypeDefinitions.Add(new TaskTypeDefinition
+            {
+                ProjectId = entity.Id,
+                Name = "task",
+                Color = "#64748b",
+                PathJson = JsonSerializer.Serialize(db.ProjectBoardColumns.Local
+                    .Where(column => column.ProjectId == entity.Id && column.MasterColumnName != MasterBoardColumns.Backlog)
+                    .OrderBy(column => column.SortOrder).Select(column => column.Id).ToArray())
+            });
             db.HierarchyPositions.Add(new HierarchyPosition
             {
                 ItemKind = "projects",
@@ -117,12 +127,16 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
 
     public async Task<DeliverableResponse?> SaveDeliverableAsync(string? id, DeliverableRequest request, CancellationToken ct)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var project = await db.Projects.Include(x => x.Details).FirstOrDefaultAsync(x => x.Id == request.ProjectId, ct);
         if (project is null) return null;
         var entity = id is null ? new Deliverable() : await db.Deliverables.Include(x => x.Details).FirstOrDefaultAsync(x => x.Id == id, ct);
         if (entity is null) return null;
         var previousProjectId = entity.ProjectId;
         var parentChanged = id is not null && previousProjectId != request.ProjectId;
+        var movedTasks = parentChanged
+            ? await PrepareDeliverableTransferAsync(entity.Id, request.ProjectId, ct)
+            : new List<PrKanban.Models.Task>();
         if (id is null)
         {
             if (string.IsNullOrEmpty(project.Details?.ShortKey))
@@ -149,12 +163,15 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
         }
         else if (parentChanged)
         {
+            foreach (var task in movedTasks)
+                await projectBoards.EnsureTaskPositionAsync(task, request.ProjectId, task.ColumnName, ct);
             var position = await GetOrCreatePositionAsync("deliverables", entity.Id, previousProjectId, ct);
             await ReindexPositionsAsync("deliverables", previousProjectId, entity.Id, ct);
             position.ParentId = request.ProjectId;
             position.SortOrder = await NextPositionAsync("deliverables", request.ProjectId, ct);
         }
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         var taskEstimateHours = await db.Tasks.AsNoTracking()
             .Where(x => x.DeliverableAssignment != null && x.DeliverableAssignment.DeliverableId == entity.Id)
             .SumAsync(x => x.EstimatedHours ?? 0, ct);
@@ -211,6 +228,9 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
         if (!await db.Projects.AnyAsync(x => x.Id == projectId, ct)) return false;
         var item = await db.Deliverables.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (item is null) return false;
+        var movedTasks = item.ProjectId != projectId
+            ? await PrepareDeliverableTransferAsync(item.Id, projectId, ct)
+            : new List<PrKanban.Models.Task>();
         var position = await GetOrCreatePositionAsync("deliverables", id, item.ProjectId, ct);
         var source = await GetPositionsAsync("deliverables", item.ProjectId, ct);
         var target = item.ProjectId == projectId ? source : await GetPositionsAsync("deliverables", projectId, ct);
@@ -220,12 +240,7 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
             Reindex(source);
             item.ProjectId = projectId;
             position.ParentId = projectId;
-            var tasks = await db.Tasks
-                .Include(task => task.ProjectBoardPosition)
-                .Where(task => task.DeliverableAssignment != null &&
-                    task.DeliverableAssignment.DeliverableId == item.Id)
-                .ToListAsync(ct);
-            foreach (var task in tasks)
+            foreach (var task in movedTasks)
                 await projectBoards.EnsureTaskPositionAsync(task, projectId, task.ColumnName, ct);
         }
         InsertAt(target, position, index);
@@ -248,6 +263,9 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
             .Where(x => x.Id == deliverableId)
             .Select(x => x.ProjectId)
             .FirstAsync(ct);
+        if (sourceProjectId != targetProjectId)
+            await ProjectWorkflow.FindAllowedColumnAsync(db, task, targetProjectId,
+                MasterBoardColumns.Normalize(task.ColumnName), ct);
         var position = await GetOrCreatePositionAsync("tasks", id, sourceDeliverableId ?? deliverableId, ct);
         var source = sourceDeliverableId is null
             ? new List<HierarchyPosition>()
@@ -272,6 +290,19 @@ public sealed class ProjectHierarchyService(PrKanbanContext db, IProjectBoardSer
             await projectBoards.EnsureTaskPositionAsync(task, targetProjectId, task.ColumnName, ct);
         InsertAt(target, position, index);
         return true;
+    }
+
+    private async Task<List<PrKanban.Models.Task>> PrepareDeliverableTransferAsync(
+        string deliverableId, string projectId, CancellationToken ct)
+    {
+        var tasks = await db.Tasks.Include(task => task.ProjectBoardPosition)
+            .Where(task => task.DeliverableAssignment != null &&
+                task.DeliverableAssignment.DeliverableId == deliverableId)
+            .ToListAsync(ct);
+        foreach (var task in tasks)
+            await ProjectWorkflow.FindAllowedColumnAsync(db, task, projectId,
+                MasterBoardColumns.Normalize(task.ColumnName), ct);
+        return tasks;
     }
 
     private async Task<int> NextPositionAsync(string kind, string parentId, CancellationToken ct)

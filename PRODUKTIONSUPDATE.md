@@ -10,6 +10,12 @@ Server ist kein Node-Build erforderlich. Die bisherigen
 Migrationseinschränkungen in `KNOWN_BUGS.md` und die Freigabe-/Restore-Prüfungen
 im Masterplan gelten weiterhin.
 
+Dieses Update migriert globale Task-Typen und Tags in projektbezogene
+Definitionen. Tasks mit nicht zulässigem Status werden ins Backlog verschoben.
+Die Migration läuft beim ersten Start automatisch. Vor dem produktiven Update
+eine konsistente Datenbanksicherung erstellen und Migration sowie Wiederherstellung
+an einer isolierten Kopie der tatsächlichen Produktionsdatenbank prüfen.
+
 1. Das Update-ZIP auf den Server kopieren und in den **leeren** Ordner
    `C:\Temp\prkanban-update` entpacken. Die Datei
    `C:\Temp\prkanban-update\PrKanban.Backend.dll` muss danach direkt dort liegen.

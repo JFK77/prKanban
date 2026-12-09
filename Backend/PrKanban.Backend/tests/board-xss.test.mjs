@@ -43,7 +43,7 @@ function harness() {
         window: { location: { href: 'https://kanban.example.test/' } },
         tagsConfig: {}, selectedModalTags: [],
         t: (key, fallback) => fallback,
-        getTaskTypeColor: () => '#123456',
+        getTaskTypeColor: (name, projectId) => projectId === 'p1' ? '#abcdef' : '#123456',
         handleDragStart: (...args) => cardEvents.push(['dragstart', ...args]),
         handleDragEnd: (...args) => cardEvents.push(['dragend', ...args]),
         selectTask: (...args) => cardEvents.push(['click', ...args]),
@@ -53,6 +53,8 @@ function harness() {
         },
         fitFilterDropdown() {}
     };
+    context.projectTags = () => context.tagsConfig;
+    context.orderedProjectTags = () => Object.keys(context.tagsConfig).map(name => ({ name }));
     const code = [
         safetyModule.replace(/^export /gm, ''),
         extract('        function renderModalTagsSelection(', '        function updateConfiguredDropdowns(')
@@ -113,7 +115,7 @@ test('external task links stop the card click without preventing navigation', ()
 test('rendered cards preserve archived drag behavior, task IDs and delegated actions', () => {
     const { context, cardEvents, actionCalls } = harness();
     const card = context.createCard({
-        id: 'archived-task', title: 'Archived task', taskType: 'Task',
+        id: 'archived-task', title: 'Archived task', taskType: 'Task', projectId: 'p1',
         isArchived: true, taskTypeColor: '#abcdef'
     });
     const dragEvent = {};

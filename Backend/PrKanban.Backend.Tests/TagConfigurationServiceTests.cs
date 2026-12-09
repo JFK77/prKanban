@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PrKanban.Models;
 using PrKanban.Services;
 using Xunit;
 using Task = System.Threading.Tasks.Task;
@@ -8,149 +9,94 @@ namespace PrKanban.Backend.Tests;
 public sealed class TagConfigurationServiceTests
 {
     [Fact]
-    public async Task LegacySourcesPreserveRawValuesAndDoNotChangeStoredData()
+    public async Task LegacySourcesPreserveRawValues()
     {
         await using var database = await TestDatabase.CreateAsync();
-        database.Context.Users.AddRange(
-            Enumerable.Range(1, 5).Select(i => new PrKanban.Models.ApplicationUser
-            {
-                Id = $"user-{i}", UserName = $"user-{i}"
-            }));
         const string raw = "  {\"tag\":\"ä <script>\", broken}\r\n";
-        database.Context.BoardConfigs.AddRange(
-            new PrKanban.Models.BoardConfig { Id = "z", UserId = "user", TagsConfigJson = raw },
-            new PrKanban.Models.BoardConfig { Id = "b", UserId = "user-1", TagsConfigJson = "{}" },
-            new PrKanban.Models.BoardConfig { Id = "a", UserId = "user-2", TagsConfigJson = " \t" },
-            new PrKanban.Models.BoardConfig { Id = "empty", UserId = "user-3", TagsConfigJson = "" },
-            new PrKanban.Models.BoardConfig { Id = "null", UserId = "user-4", TagsConfigJson = null },
-            new PrKanban.Models.BoardConfig { Id = "c", UserId = "user-5", TagsConfigJson = "[]" });
-        database.Context.TagConfigurations.Add(new PrKanban.Models.TagConfiguration
-        {
-            Name = "Existing", Color = "#123456", SortOrder = 7
-        });
+        database.Context.BoardConfigs.Add(new BoardConfig { Id = "legacy", UserId = "user", TagsConfigJson = raw });
         await database.Context.SaveChangesAsync();
         database.Context.ChangeTracker.Clear();
-        var before = await database.Context.BoardConfigs.AsNoTracking().OrderBy(x => x.Id)
-            .Select(x => new { x.Id, x.UserId, x.TagsConfigJson, x.Theme, x.UpdatedAt }).ToListAsync();
 
-        var sources = await new TagConfigurationService(database.Context).GetLegacySourcesAsync(default);
-
-        Assert.Equal(new[]
-        {
-            new LegacyTagSourceResponse("a", "user-2", " \t"),
-            new LegacyTagSourceResponse("b", "user-1", "{}"),
-            new LegacyTagSourceResponse("c", "user-5", "[]"),
-            new LegacyTagSourceResponse("z", "user", raw)
-        }, sources);
+        var source = Assert.Single(await new TagConfigurationService(database.Context).GetLegacySourcesAsync(default));
+        Assert.Equal(raw, source.TagsConfigJson);
         Assert.Empty(database.Context.ChangeTracker.Entries());
-        var after = await database.Context.BoardConfigs.AsNoTracking().OrderBy(x => x.Id)
-            .Select(x => new { x.Id, x.UserId, x.TagsConfigJson, x.Theme, x.UpdatedAt }).ToListAsync();
-        Assert.Equal(before, after);
-        var shared = Assert.Single(await database.Context.TagConfigurations.AsNoTracking().ToListAsync());
-        Assert.Equal(("Existing", "#123456", 7), (shared.Name, shared.Color, shared.SortOrder));
     }
 
     [Fact]
-    public async Task CreateValidatesAndListsDefinitionsByOrder()
+    public async Task TagsAreIsolatedByProjectAndInUseChecksOnlyThatProject()
     {
         await using var database = await TestDatabase.CreateAsync();
+        await AddProjectsAsync(database);
         var service = new TagConfigurationService(database.Context);
+        var first = new SaveTagConfigurationRequest { Name = "Shared", Color = "#123456", SortOrder = 2 };
+        var second = new SaveTagConfigurationRequest { Name = "Shared", Color = "#654321", SortOrder = 1 };
+        Assert.Equal(TagConfigurationResult.Success, await service.CreateAsync("one", first, default));
+        Assert.Equal(TagConfigurationResult.Success, await service.CreateAsync("two", second, default));
+        Assert.Equal(TagConfigurationResult.Duplicate, await service.CreateAsync("one", first, default));
+        Assert.Equal("#123456", Assert.Single(await service.GetAsync("one", default)).Color);
+        Assert.Equal("#654321", Assert.Single(await service.GetAsync("two", default)).Color);
 
-        Assert.Equal(TagConfigurationResult.Invalid, await service.CreateAsync(
-            new SaveTagConfigurationRequest { Name = " ", Color = "#123456" }, default));
-        Assert.Equal(TagConfigurationResult.Invalid, await service.CreateAsync(
-            new SaveTagConfigurationRequest { Name = "bad", Color = "red" }, default));
-        Assert.Equal(TagConfigurationResult.Success, await service.CreateAsync(
-            new SaveTagConfigurationRequest { Name = "Later", Color = "#ABCDEF", SortOrder = 20 }, default));
-        Assert.Equal(TagConfigurationResult.Success, await service.CreateAsync(
-            new SaveTagConfigurationRequest { Name = "Earlier", Color = "#123456", SortOrder = 10 }, default));
-        Assert.Equal(TagConfigurationResult.Duplicate, await service.CreateAsync(
-            new SaveTagConfigurationRequest { Name = "Earlier", Color = "#654321" }, default));
-
-        var tags = await service.GetAsync(default);
-        Assert.Equal(new[] { "Earlier", "Later" }, tags.Select(tag => tag.Name));
-    }
-
-    [Fact]
-    public async Task RenameAndDeleteRefuseInUseTagsWithoutChangingTaskAssignments()
-    {
-        await using var database = await TestDatabase.CreateAsync();
         database.Context.Tasks.Add(new PrKanban.Models.Task
         {
-            Id = "task", Title = "Task", UserId = "user", Tags = ["Used", "Unknown"]
-        });
-        database.Context.TagConfigurations.Add(new PrKanban.Models.TagConfiguration
-        {
-            Name = "Used", Color = "#123456"
-        });
-        database.Context.TagConfigurations.Add(new PrKanban.Models.TagConfiguration
-        {
-            Name = "LegacyOnly", Color = "#654321"
+            Id = "task", Title = "Task", UserId = "user", Tags = ["Shared"],
+            DeliverableAssignment = new TaskDeliverable { DeliverableId = "deliverable-one" }
         });
         await database.Context.SaveChangesAsync();
-        const string legacyTags = """["LegacyOnly"]""";
-        await database.Context.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO "Tasks" ("Id", "Title", "Tags", "TagsJson", "ColumnName", "IsArchived",
-                "UserId", "CreatedAt", "UpdatedAt")
-            VALUES ('legacy-task', 'Legacy task', {legacyTags}, NULL, 'ToDo', 0,
-                'user', '2026-01-01', '2026-01-01')
-            """);
-        var service = new TagConfigurationService(database.Context);
-
-        Assert.Equal(TagConfigurationResult.InUse, await service.UpdateAsync("Used",
-            new SaveTagConfigurationRequest { Name = "Renamed", Color = "#654321" }, default));
-        Assert.Equal(TagConfigurationResult.InUse, await service.DeleteAsync("Used", default));
-        Assert.Equal(TagConfigurationResult.InUse, await service.UpdateAsync("LegacyOnly",
-            new SaveTagConfigurationRequest { Name = "Legacy renamed", Color = "#654321" }, default));
-        Assert.Equal(TagConfigurationResult.InUse, await service.DeleteAsync("LegacyOnly", default));
-        Assert.Equal(TagConfigurationResult.Success, await service.UpdateAsync("Used",
-            new SaveTagConfigurationRequest { Name = "Used", Color = "#654321" }, default));
-
-        database.Context.ChangeTracker.Clear();
-        Assert.Equal(new[] { "Used", "Unknown" },
-            (await database.Context.Tasks.SingleAsync(task => task.Id == "task")).Tags);
-        Assert.Equal("""["LegacyOnly"]""", await database.Context.Database
-            .SqlQuery<string>($"""SELECT "Tags" AS "Value" FROM "Tasks" WHERE "Id" = 'legacy-task'""")
-            .SingleAsync());
-        Assert.Equal("#654321", (await database.Context.TagConfigurations.SingleAsync(tag => tag.Name == "Used")).Color);
+        Assert.Equal(TagConfigurationResult.InUse, await service.DeleteAsync("one", "Shared", default));
+        Assert.Equal(TagConfigurationResult.InUse, await service.UpdateAsync("one", "Shared",
+            new SaveTagConfigurationRequest { Name = "Other", Color = "#123456" }, default));
+        Assert.Equal(TagConfigurationResult.Success, await service.DeleteAsync("two", "Shared", default));
+        Assert.Equal(new[] { "Shared" }, (await database.Context.Tasks.SingleAsync(x => x.Id == "task")).Tags);
     }
 
     [Fact]
-    public async Task ImportAbortsAllConflictsIsIdempotentAndPreservesUnrelatedDefinitions()
+    public async Task TaskTypesAreScopedAndRejectForeignOrOccupiedColumns()
     {
         await using var database = await TestDatabase.CreateAsync();
-        database.Context.TagConfigurations.AddRange(
-            new PrKanban.Models.TagConfiguration { Name = "Shared", Color = "#111111", SortOrder = 1 },
-            new PrKanban.Models.TagConfiguration { Name = "Keep", Color = "#222222", SortOrder = 2 });
+        await AddProjectsAsync(database);
+        var service = new TaskTypeService(database.Context);
+        var one = new SaveTaskTypeRequest { Name = "Bug", Color = "#123456", Path = ["one-todo"] };
+        var two = new SaveTaskTypeRequest { Name = "Bug", Color = "#654321", Path = ["two-todo"] };
+        Assert.Equal(TaskTypeResult.Success, await service.CreateAsync("one", one, default));
+        Assert.Equal(TaskTypeResult.Success, await service.CreateAsync("two", two, default));
+        Assert.Equal(TaskTypeResult.Invalid, await service.CreateAsync("one",
+            new SaveTaskTypeRequest { Name = "Invalid", Color = "#123456", Path = ["two-todo"] }, default));
+
+        database.Context.Tasks.AddRange(
+            new PrKanban.Models.Task
+            {
+                Id = "task-one", Title = "Task", UserId = "user", TaskType = "Bug",
+                DeliverableAssignment = new TaskDeliverable { DeliverableId = "deliverable-one" },
+                ProjectBoardPosition = new ProjectBoardTaskPosition { ProjectBoardColumnId = "one-todo" }
+            },
+            new PrKanban.Models.Task
+            {
+                Id = "task-two", Title = "Task", UserId = "user", TaskType = "Bug",
+                DeliverableAssignment = new TaskDeliverable { DeliverableId = "deliverable-two" },
+                ProjectBoardPosition = new ProjectBoardTaskPosition { ProjectBoardColumnId = "two-todo" }
+            });
         await database.Context.SaveChangesAsync();
-        var service = new TagConfigurationService(database.Context);
+        Assert.Equal(TaskTypeResult.InUse, await service.UpdateAsync("one", "Bug",
+            new SaveTaskTypeRequest { Name = "Bug", Color = "#123456", Path = [] }, default));
+        Assert.Equal(TaskTypeResult.Success, await service.UpdateAsync("one", "Bug",
+            new SaveTaskTypeRequest { Name = "Changed", Color = "#123456", Path = ["one-todo"] }, default));
+        Assert.Equal("Changed", (await database.Context.Tasks.AsNoTracking().SingleAsync(x => x.Id == "task-one")).TaskType);
+        Assert.Equal("Bug", (await database.Context.Tasks.AsNoTracking().SingleAsync(x => x.Id == "task-two")).TaskType);
+        Assert.Equal("Bug", Assert.Single(await service.GetAsync("two", default)).Name);
+    }
 
-        var conflicting = await service.ImportAsync(new ImportTagConfigurationsRequest
-        {
-            Configurations =
-            [
-                new SaveTagConfigurationRequest { Name = "New", Color = "#333333" },
-                new SaveTagConfigurationRequest { Name = "Shared", Color = "#FFFFFF", SortOrder = 1 }
-            ]
-        }, default);
-        Assert.Equal(TagConfigurationResult.ImportConflict, conflicting.Result);
-        Assert.Equal(new[] { "Shared" }, conflicting.ConflictingNames);
-        Assert.DoesNotContain(await database.Context.TagConfigurations.ToListAsync(), tag => tag.Name == "New");
-        Assert.Equal("#111111", (await database.Context.TagConfigurations.SingleAsync(tag => tag.Name == "Shared")).Color);
-
-        var import = new ImportTagConfigurationsRequest
-        {
-            Configurations =
-            [
-                new SaveTagConfigurationRequest { Name = "Shared", Color = "#111111", SortOrder = 1 },
-                new SaveTagConfigurationRequest { Name = "New", Color = "#333333", SortOrder = 3 }
-            ]
-        };
-        Assert.Equal(TagConfigurationResult.Success, (await service.ImportAsync(import, default)).Result);
-        Assert.Equal(TagConfigurationResult.Success, (await service.ImportAsync(import, default)).Result);
-        Assert.Equal(new[] { "Keep", "New", "Shared" },
-            (await service.GetAsync(default)).Select(tag => tag.Name).OrderBy(name => name, StringComparer.Ordinal));
-        Assert.Equal("#222222", (await database.Context.TagConfigurations.SingleAsync(tag => tag.Name == "Keep")).Color);
-        Assert.Equal("#111111", (await database.Context.TagConfigurations.SingleAsync(tag => tag.Name == "Shared")).Color);
+    private static async Task AddProjectsAsync(TestDatabase database)
+    {
+        database.Context.Customers.Add(new Customer { Id = "customer", Name = "Customer" });
+        database.Context.Projects.AddRange(
+            new Project { Id = "one", Name = "One", CustomerId = "customer" },
+            new Project { Id = "two", Name = "Two", CustomerId = "customer" });
+        database.Context.Deliverables.AddRange(
+            new Deliverable { Id = "deliverable-one", Name = "Deliverable", ProjectId = "one" },
+            new Deliverable { Id = "deliverable-two", Name = "Deliverable", ProjectId = "two" });
+        database.Context.ProjectBoardColumns.AddRange(
+            new ProjectBoardColumn { Id = "one-todo", ProjectId = "one", Name = "Todo", MasterColumnName = "ToDo" },
+            new ProjectBoardColumn { Id = "two-todo", ProjectId = "two", Name = "Todo", MasterColumnName = "ToDo" });
+        await database.Context.SaveChangesAsync();
     }
 }

@@ -1,34 +1,34 @@
 @baseUrl = http://localhost:5000
+@projectId = replace-with-project-id
+@columnId = replace-with-project-column-id
 @csrfToken = replace-with-requestToken
-# Sign in as an administrator in the REST client and supply its authentication cookie.
-@cookie = .AspNetCore.Identity.Application=REPLACE_ME
+@cookie = .AspNetCore.Identity.Application=REPLACE_ME; .AspNetCore.Antiforgery.REPLACE_ME=REPLACE_ME
 
-### Read shared definitions (Admin or User)
+### Read all project definitions for the master board
 GET {{baseUrl}}/api/v1/task-types
 Cookie: {{cookie}}
 
-### Create a type (Admin)
-POST {{baseUrl}}/api/v1/task-types
+### Read one project's definitions
+GET {{baseUrl}}/api/v1/project-boards/{{projectId}}/task-types
+Cookie: {{cookie}}
+
+### Create a type (Admin or project-board lead)
+POST {{baseUrl}}/api/v1/project-boards/{{projectId}}/task-types
 X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
-{"name":"Review","color":"#123456","path":["ToDo","InProgress","Done"]}
+{"name":"Review","color":"#123456","path":["{{columnId}}"]}
 
-### Rename or update it (Admin)
-PUT {{baseUrl}}/api/v1/task-types?name=Review
+### Rename or update it
+PUT {{baseUrl}}/api/v1/project-boards/{{projectId}}/task-types?name=Review
 X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}
 Content-Type: application/json
 
-{"name":"Review / QA","color":"#654321","path":["ToDo","Analysis","InProgress","Done"]}
+{"name":"Review / QA","color":"#654321","path":["{{columnId}}"]}
 
-### Delete an unused type (Admin); in-use types return 409
-DELETE {{baseUrl}}/api/v1/task-types?name=Review%20%2F%20QA
-X-CSRF-TOKEN: {{csrfToken}}
-Cookie: {{cookie}}
-
-### Missing type returns 404
-DELETE {{baseUrl}}/api/v1/task-types?name=Does%20not%20exist
+### Delete an unused type
+DELETE {{baseUrl}}/api/v1/project-boards/{{projectId}}/task-types?name=Review%20%2F%20QA
 X-CSRF-TOKEN: {{csrfToken}}
 Cookie: {{cookie}}

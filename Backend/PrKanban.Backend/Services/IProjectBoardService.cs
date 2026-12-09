@@ -81,5 +81,5 @@ public interface IProjectBoardService
     Task<ProjectBoardResult<IReadOnlyList<ProjectBoardLeadResponse>>> SetLeadsAsync(string projectId, SetProjectBoardLeadsRequest request, CancellationToken ct);
     Task<ProjectBoardResult<bool>> MoveTaskAsync(string projectId, string taskId, MoveProjectBoardTaskRequest request, CancellationToken ct);
     Task EnsureDefaultColumnsAsync(string projectId, CancellationToken ct);
-    Task EnsureTaskPositionAsync(PrKanban.Models.Task task, string projectId, string masterColumnName, CancellationToken ct);
+    Task EnsureTaskPositionAsync(PrKanban.Models.Task task, string projectId, string masterColumnName, CancellationToken ct, bool validateTags = true);
 }

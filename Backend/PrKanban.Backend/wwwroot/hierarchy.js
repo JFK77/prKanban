@@ -350,7 +350,7 @@ function taskRow(task, depth = 3) {
     const spacer = document.createElement('span');
     spacer.className = 'tree-arrow-placeholder';
     const taskIcon = entityIcon('tasks');
-    const taskTypeColor = task.taskTypeColor || window.getTaskTypeColor?.(task.taskType) || '#64748b';
+    const taskTypeColor = window.getTaskTypeColor?.(task.taskType, task.projectId) || '#64748b';
     taskIcon.style.color = taskTypeColor;
     taskIcon.style.backgroundColor = `${taskTypeColor}20`;
     const openTask = event => {

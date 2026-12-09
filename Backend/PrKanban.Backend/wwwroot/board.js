@@ -11,8 +11,8 @@
         import { primarySwimlaneId, secondarySwimlaneId, buildSwimlaneRows as groupSwimlaneRows } from './swimlanes.mjs?v=2';
         import { createTaskChecklists } from './task-checklists.mjs?v=1';
         import { createTaskAttachments } from './task-attachments.mjs?v=1';
-        import { filterBoardTasks, getContextTasks as getBoardContextTasks, matchesBoardFilters } from './board-filters.mjs?v=3';
-        import { createTaskCardRenderer } from './task-card.mjs?v=2';
+        import { filterBoardTasks, getContextTasks as getBoardContextTasks, matchesBoardFilters } from './board-filters.mjs?v=project-config-1';
+        import { createTaskCardRenderer } from './task-card.mjs?v=project-config-1';
         import { createMultiFilterDropdown } from './multi-filter-dropdown.mjs?v=2';
         import { assigneeLabel, assigneeOptions, validateAssigneeList } from './assignee-options.mjs?v=1';
         const t = window.i18n.text;
@@ -169,9 +169,10 @@
                 wipLimits = {};
                 wipLimitsAvailable = false;
                 ++taskTypeLoadRevision;
-                workflowPaths = {};
+                workflowPaths = Object.create(null);
                 taskTypesAvailable = false;
                 resetSharedTags();
+                projectBoardsById.clear();
                 updateConnectionUI();
                 tasks = [];
                 taskDataStatus = 'signedOut';
@@ -207,8 +208,9 @@
             }
         }
 
-        function getTaskTypeColor(taskType) {
-            return workflowPaths[taskType]?.color || '#64748b';
+        function getTaskTypeColor(taskType, projectId) {
+            const color = projectTypes(projectId)[taskType]?.color;
+            return color ? safeTagColor(color) : '#64748b';
         }
 
         // --- REST API INTEGRATION ---
@@ -226,8 +228,9 @@
                 taskDataStatus = 'signedOut';
                 taskTypeLoadRevision++;
                 taskTypesAvailable = false;
-                workflowPaths = {};
+                workflowPaths = Object.create(null);
                 resetSharedTags();
+                projectBoardsById.clear();
                 tasks = [];
                 activeProjectBoardId = '';
                 activeProjectBoard = null;
@@ -258,7 +261,18 @@
                 if (!isCurrentLoad()) return;
                 const cloudTasks = apiTasks.map(t => normalizeTaskFromAPI(t));
 
-
+                const projectIds = [...new Set(cloudTasks.map(task => task.projectId).filter(Boolean))];
+                await Promise.all(projectIds.map(async id => {
+                    try {
+                        const board = await window.ProjectBoardAPI.getBoard(id);
+                        if (isCurrentLoad() && board.projectId === id && Array.isArray(board.columns))
+                            projectBoardsById.set(id, board);
+                    } catch (error) {
+                        if (isCurrentLoad()) projectBoardsById.delete(id);
+                        console.warn('Could not load workflow columns for project:', id, error);
+                    }
+                }));
+                if (!isCurrentLoad()) return;
                 tasks = cloudTasks;
                 taskDataStatus = 'ready';
                 updateAllDropdowns();
@@ -532,6 +546,8 @@
 
         function updateProjectBoardControls() {
             const manageButton = document.getElementById('project-board-manage-button');
+            document.getElementById('project-board-manage-label').textContent =
+                t('projectBoard.manageSettings', document.documentElement.lang === 'en' ? 'Manage project board' : 'Projektboard verwalten');
             const backlog = document.getElementById('backlog-panel');
             if (manageButton)
                 manageButton.classList.toggle('hidden', !activeProjectBoardId || !activeProjectBoard?.canManage);
@@ -554,6 +570,7 @@
                 if (request !== projectBoardRequest) return true;
                 activeProjectBoardId = projectId;
                 activeProjectBoard = board;
+                projectBoardsById.set(projectId, board);
                 saveToStorage('kanban_activeProjectBoard', projectId);
                 updateProjectBoardControls();
                 renderBoard();
@@ -697,6 +714,8 @@
                 const project = data.projects.find(item => item.id === (deliverable?.projectId || selectedProjectId));
                 hierarchyOptions(document.getElementById('modal-customer'), data.customers, project?.customerId);
                 renderTaskProjects(project?.id, deliverable?.id);
+                updateConfiguredDropdowns();
+                renderModalTagsSelection();
                 if (!document.getElementById('modal-task-id').value) {
                     lastProjectDefaultAssignee = activeProjectDefaultAssigneeId(project) || '';
                     populateAssigneeSelect(document.getElementById('modal-assigneeId'),
@@ -713,14 +732,44 @@
                 showToast(t('hierarchy.loadFailed', 'Struktur konnte nicht geladen werden.'));
             }
         }
-        let tagsConfig = {};
+        let tagsConfig = Object.create(null);
+        let projectTagLists = Object.create(null);
+        const projectBoardsById = new Map();
+        const projectTypes = projectId => workflowPaths[projectId] || {};
+        const projectTags = projectId => tagsConfig[projectId] || {};
+        const orderedProjectTags = projectId => projectTagLists[projectId] || [];
+        const configKey = (projectId, name) => JSON.stringify([projectId || '', name]);
+        const configLabel = key => {
+            try {
+                const [id, name] = JSON.parse(key);
+                const project = projectBoardOptions.find(item => item.id === id);
+                return `${name} — ${project?.name || id || '—'}`;
+            } catch { return key; }
+        };
+        function masterTargetId(task, masterColumn) {
+            const board = projectBoardsById.get(task.projectId);
+            if (!board) return task.column === masterColumn ? task.projectBoardColumnId : undefined;
+            const path = projectTypes(task.projectId)[task.taskType]?.path || [];
+            const candidates = board.columns.filter(column => column.masterColumnName === masterColumn &&
+                (masterColumn === 'Backlog' || path.includes(column.id)))
+                .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+            return candidates.find(column => column.id === task.projectBoardColumnId)?.id || candidates[0]?.id;
+        }
+        function typeAllows(task, type, projectColumnId) {
+            const path = projectTypes(task.projectId)[type]?.path;
+            const board = projectBoardsById.get(task.projectId);
+            const backlog = (task.column === 'Backlog' && task.projectBoardColumnId === projectColumnId) ||
+                board?.columns.some(column => column.id === projectColumnId && column.masterColumnName === 'Backlog');
+            return !!path && (backlog || !projectColumnId || path.includes(projectColumnId));
+        }
         let tagsAvailable = false;
         let tagLoadRevision = 0;
 
         function resetSharedTags() {
             tagLoadRevision++;
             tagsAvailable = false;
-            tagsConfig = {};
+            tagsConfig = Object.create(null);
+            projectTagLists = Object.create(null);
             document.getElementById('tags-unavailable-notice').classList.add('hidden');
         }
 
@@ -811,20 +860,30 @@
             try {
                 const tags = await window.TagAPI.getTags();
                 if (revision !== tagLoadRevision || window.currentUser !== user) return;
-                tagsConfig = Object.fromEntries(tags.map(tag => [tag.name, tag.color]));
+                if (tags.some(tag => typeof tag.projectId !== 'string' || !tag.projectId))
+                    throw new Error('Invalid project tag configuration');
+                tagsConfig = Object.create(null);
+                projectTagLists = Object.create(null);
+                for (const tag of tags) {
+                    (tagsConfig[tag.projectId] ||= Object.create(null))[tag.name] = tag.color;
+                    (projectTagLists[tag.projectId] ||= []).push(tag);
+                }
+                for (const list of Object.values(projectTagLists))
+                    list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
                 tagsAvailable = true;
                 document.getElementById('tags-unavailable-notice').classList.add('hidden');
             } catch (error) {
                 if (revision !== tagLoadRevision || window.currentUser !== user) return;
                 console.error('Could not load shared tags:', error);
-                tagsConfig = {};
+                tagsConfig = Object.create(null);
+                projectTagLists = Object.create(null);
                 tagsAvailable = false;
                 document.getElementById('tags-unavailable-notice').classList.remove('hidden');
                 showToast(t('tags.loadFailed', 'Tags konnten nicht geladen werden.'), 'warning');
             }
         }
 
-        let workflowPaths = {};
+        let workflowPaths = Object.create(null);
         let taskTypesAvailable = false;
         let taskTypeLoadRevision = 0;
 
@@ -837,15 +896,18 @@
                 const types = await window.TaskTypeAPI.getTypes();
                 if (revision !== taskTypeLoadRevision || window.currentUser !== user) return;
                 if (types.some(type => !type || typeof type.name !== 'string' ||
-                    typeof type.color !== 'string' || !Array.isArray(type.path)))
+                    typeof type.projectId !== 'string' || !type.projectId ||
+                    typeof type.color !== 'string' || !Array.isArray(type.path) ||
+                    type.path.some(id => typeof id !== 'string')))
                     throw new Error('Invalid task type configuration');
-                workflowPaths = Object.fromEntries(types.map(type => [type.name, { color: type.color, path: type.path }]));
+                workflowPaths = Object.create(null);
+                for (const type of types) (workflowPaths[type.projectId] ||= Object.create(null))[type.name] = { color: type.color, path: type.path };
                 taskTypesAvailable = true;
                 window.dispatchEvent(new Event('tasktypecolorschanged'));
             } catch (error) {
                 if (revision !== taskTypeLoadRevision || window.currentUser !== user) return;
                 console.error('Could not load shared task types:', error);
-                workflowPaths = {};
+                workflowPaths = Object.create(null);
                 taskTypesAvailable = false;
                 showToast(t('types.loadFailed', 'Task-Typen konnten nicht geladen werden.'), 'warning');
             }
@@ -987,8 +1049,9 @@
         }
 
         function availableFilterTags() {
-            return [...new Set([...Object.keys(tagsConfig),
-                ...tasks.flatMap(task => Array.isArray(task.tags) ? task.tags : [])])].sort();
+            return [...new Set([...Object.entries(tagsConfig).flatMap(([id, tags]) =>
+                Object.keys(tags).map(tag => configKey(id, tag))),
+                ...tasks.flatMap(task => (Array.isArray(task.tags) ? task.tags : []).map(tag => configKey(task.projectId, tag)))])].sort();
         }
 
         function sanitizeArrayFilter(selection, validValues, storageKey) {
@@ -1186,13 +1249,16 @@
         }
 
         function renderTypeFilterDropdown() {
-            const typeOptions = Object.keys(workflowPaths).sort();
+            const typeOptions = [...new Set([...Object.entries(workflowPaths).flatMap(([id, types]) =>
+                Object.keys(types).map(type => configKey(id, type))),
+                ...tasks.map(task => configKey(task.projectId, task.taskType))])].sort();
             if (taskTypesAvailable)
                 selectedFilterTypes = sanitizeArrayFilter(selectedFilterTypes, typeOptions, 'kanban_selectedFilterTypes');
             renderMultiFilterDropdown({
                 dropdownEl: filterTypeDropdown,
                 selectedItems: selectedFilterTypes,
-                options: typeOptions,
+                options: typeOptions.map(value => ({ value, label: configLabel(value) })),
+                labelForValue: configLabel,
                 onReset: () => window.resetTypeFilterToAll(),
                 onToggle: value => window.toggleFilterType(value),
                 resetLabel: t('board.showAllTypes', 'Alle Typen anzeigen'),
@@ -1209,7 +1275,8 @@
             renderMultiFilterDropdown({
                 dropdownEl: filterTagsDropdown,
                 selectedItems: selectedFilterTags,
-                options: availableFilterTags(),
+                options: availableFilterTags().map(value => ({ value, label: configLabel(value) })),
+                labelForValue: configLabel,
                 onReset: () => window.resetTagFilterToAll(),
                 onToggle: value => window.toggleFilterTag(value),
                 resetLabel: t('board.showAllTags', 'Alle Tags anzeigen'),
@@ -1503,6 +1570,10 @@
                 : t('tableBulk.selected', '{count} ausgewählt', { count: selectedTableTasks.size });
             toolbar.append(count);
 
+            const selectedProjects = [...new Set(tasks.filter(task => selectedTableTasks.has(task.id)).map(task => task.projectId))];
+            const commonNames = source => selectedProjects.length
+                ? Object.keys(source(selectedProjects[0])).filter(name => selectedProjects.every(id => Object.hasOwn(source(id), name)))
+                : [];
             const fields = [
                 { key: 'title', label: t('task.title', 'Titel der Aufgabe'), options: [] },
                 { key: 'status', label: t('table.status', 'Status'), options: [] },
@@ -1514,10 +1585,10 @@
                         value: assignee.id
                     }))
                 ] },
-                { key: 'taskType', label: t('board.taskType', 'Task Typ'), options: Object.keys(workflowPaths).map(value => ({ label: value, value })) },
+                { key: 'taskType', label: t('board.taskType', 'Task Typ'), options: commonNames(projectTypes).map(value => ({ label: value, value })) },
                 { key: 'project', label: t('hierarchy.project', 'Projekt'), options: [] },
                 { key: 'deliverable', label: t('hierarchy.deliverable', 'Lieferobjekt'), options: [] },
-                { key: 'tags', label: t('tableBulk.tags', 'Tags'), options: Object.keys(tagsConfig).map(value => ({ label: value, value })) },
+                { key: 'tags', label: t('tableBulk.tags', 'Tags'), options: commonNames(projectTags).map(value => ({ label: value, value })) },
                 { key: 'estimatedHours', label: t('task.estimatedHours', document.documentElement.lang === 'en' ? 'Estimate' : 'Geschätzter Aufwand (Stunden)'), options: [] },
                 { key: 'budgetHours', label: t('task.budgetHours', document.documentElement.lang === 'en' ? 'Contracted time budget' : 'Zeitbudget laut Auftrag'), options: [] },
                 { key: 'billingType', label: t('task.billingType', document.documentElement.lang === 'en' ? 'Billing type' : 'Abrechnungstyp'), options: [
@@ -1885,10 +1956,11 @@
                     current.projectBoardColumnId = value.projectColumnId || current.projectBoardColumnId;
                     return true;
                 }
-                if (field === 'taskType' && current.column !== 'Backlog' &&
-                    !workflowPaths[value]?.path?.includes(current.column))
+                if (field === 'taskType' && !typeAllows(current, value, current.projectBoardColumnId))
                     throw new Error(t('tableBulk.invalidType', 'Der Task-Typ ist für den aktuellen Status nicht zulässig.'));
                 if (field === 'tags') {
+                    if (!Object.hasOwn(projectTags(current.projectId), value))
+                        throw new Error(t('projectBoard.tagUnavailable', document.documentElement.lang === 'en' ? 'The tag is not available in this project.' : 'Der Tag ist in diesem Projekt nicht verfügbar.'));
                     const hasTag = current.tags.includes(value);
                     if (hasTag === (operation === 'add')) return false;
                     const tags = operation === 'add' ? [...current.tags, value] : current.tags.filter(tag => tag !== value);
@@ -2081,7 +2153,7 @@
                     tags.className = 'task-table-tags';
                     for (const tag of task.tags) {
                         const badge = document.createElement('span');
-                        const color = tagsConfig[tag] || '#475569';
+                        const color = safeTagColor(projectTags(task.projectId)[tag]);
                         badge.className = 'task-table-tag';
                         badge.textContent = tag;
                         badge.style.color = color;
@@ -2189,8 +2261,8 @@
                         if (index < 0) addOption('', getValues(task)[field]);
                         editor.value = index < 0 ? '' : String(index);
                     } else if (field === 'taskType') {
-                        for (const type of Object.keys(workflowPaths)) addOption(type, type);
-                        if (!workflowPaths[task.taskType]) addOption(task.taskType, task.taskType);
+                        for (const type of Object.keys(projectTypes(task.projectId))) addOption(type, type);
+                        if (!projectTypes(task.projectId)[task.taskType]) addOption(task.taskType, task.taskType);
                         editor.value = task.taskType;
                     } else if (field === 'billingType') {
                         addOption('', t('task.billingTypeUnspecified', document.documentElement.lang === 'en' ? 'Not specified' : 'Nicht festgelegt'));
@@ -2299,8 +2371,10 @@
                             else
                                 await window.TaskAPI.moveTask(task.id, value.column, value.subColumn, null);
                         } else {
-                            if (field === 'taskType' && current.column !== 'Backlog' && !workflowPaths[value]?.path?.includes(current.column))
+                            if (field === 'taskType' && !typeAllows(current, value, current.projectBoardColumnId))
                                 throw new Error(t('tableBulk.invalidType', 'Der Task-Typ ist für den aktuellen Status nicht zulässig.'));
+                            if (field === 'tags' && value.some(tag => !current.tags.includes(tag) && !Object.hasOwn(projectTags(current.projectId), tag)))
+                                throw new Error(t('projectBoard.tagUnavailable', document.documentElement.lang === 'en' ? 'The tag is not available in this project.' : 'Der Tag ist in diesem Projekt nicht verfügbar.'));
                             const update = field === 'project' || field === 'deliverable'
                                 ? { deliverableId: value.deliverableId }
                                 : field === 'owner' ? { assigneeId: value || null } : { [field]: value };
@@ -2843,7 +2917,7 @@
                 toggle.addEventListener('click', () => setBoardColumnCollapsed(col, !collapsedBoardColumns.has(col)));
                 toggle.addEventListener('dragenter', () => {
                     const task = getTaskById(draggedTaskId);
-                    if (task && collapsedBoardColumns.has(col) && workflowPaths[task.taskType]?.path?.includes(col)) {
+                    if (task && collapsedBoardColumns.has(col) && typeAllows(task, task.taskType, masterTargetId(task, col))) {
                         setBoardColumnCollapsed(col, false);
                     }
                 });
@@ -2942,7 +3016,7 @@
             handleDragEnd,
             selectTask: (taskId, event) => window.selectTask(taskId, event),
             createTaskActionsButton,
-            getTagsConfig: () => tagsConfig
+            getTagsConfig: projectTags
         });
 
         function highlightSelectedCard() {
@@ -3352,8 +3426,9 @@
             const task = tasks.find(t => t.id === taskId);
             if (!task) return false;
 
-            const allowedColumns = workflowPaths[task.taskType]?.path;
-            if (targetColumn !== "Backlog" && (!allowedColumns || !allowedColumns.includes(targetColumn))) {
+            const targetId = targetProjectId ? projectBoardColumnId : masterTargetId(task, targetColumn);
+            const boardKnown = !!projectBoardsById.get(task.projectId);
+            if (!typeAllows(task, task.taskType, targetId) || (!targetId && boardKnown)) {
                 showToast(t('task.invalidMove', 'Fehler: Der Typ "{type}" darf die Spalte "{column}" nicht nutzen!', { type: task.taskType, column: getColLabel(targetColumn) }));
                 return false;
             }
@@ -3445,9 +3520,9 @@
             
             const task = tasks.find(t => t.id === taskId);
             if (task) {
-                const allowedCols = workflowPaths[task.taskType]?.path || [];
                 document.querySelectorAll('[data-main]').forEach(el => {
-                    if (el.dataset.main === "Backlog" || allowedCols.includes(el.dataset.main)) {
+                    const targetId = el.dataset.projectBoardColumnId || masterTargetId(task, el.dataset.main);
+                    if (typeAllows(task, task.taskType, targetId) && (targetId || !projectBoardsById.has(task.projectId))) {
                         el.classList.add('column-allowed');
                     } else {
                         el.classList.add('column-disabled');
@@ -3867,10 +3942,13 @@
                     label.className = 'task-actions-heading';
                     label.textContent = t('task.moveTo', 'Verschieben nach:');
                     menu.append(label);
-                    const allowedCols = workflowPaths[task.taskType]?.path || [];
+                    const allowedCols = boardColumns.filter(column => {
+                        const id = masterTargetId(task, column);
+                        return typeAllows(task, task.taskType, id) && (id || !projectBoardsById.has(task.projectId));
+                    });
                     if (activeProjectBoardId) {
                         for (const column of activeProjectBoard.columns) {
-                            if (column.masterColumnName !== 'Backlog' && !allowedCols.includes(column.masterColumnName)) continue;
+                            if (!typeAllows(task, task.taskType, column.id)) continue;
                             if (column.showSubLanes) {
                                 for (const lane of ['Doing', 'Done']) {
                                     if (column.id === task.projectBoardColumnId && lane === task.subColumn) continue;
@@ -3882,7 +3960,8 @@
                             }
                         }
                     } else {
-                        if (task.column !== 'Backlog')
+                        if (task.column !== 'Backlog' && typeAllows(task, task.taskType, masterTargetId(task, 'Backlog')) &&
+                            (masterTargetId(task, 'Backlog') || !projectBoardsById.has(task.projectId)))
                             addAction(t('board.backlog', 'Backlog'), () => window.manualMoveTask(task.id, 'Backlog', 'Backlog'));
                         for (const column of allowedCols) {
                             for (const lane of ['Doing', 'Done']) {
@@ -3954,7 +4033,6 @@
             const taskData = {
                 title: form.querySelector('#modal-title').value.trim(),
                 taskType: form.querySelector('#modal-type').value,
-                taskTypeColor: getTaskTypeColor(form.querySelector('#modal-type').value),
                 deliverableId: form.querySelector('#modal-deliverable').value,
                 d365Link: form.querySelector('#modal-d365-link').value,
                 timeLink: form.querySelector('#modal-time-link').value,
@@ -3972,6 +4050,13 @@
             }
 
             const refreshHierarchy = window.viewTabs?.current() === 'list';
+            const selectedProjectId = form.querySelector('#modal-project').value;
+            const existingTask = tasks.find(task => task.id === taskId);
+            if (!Object.hasOwn(projectTypes(selectedProjectId), taskData.taskType) &&
+                !(existingTask && existingTask.projectId === selectedProjectId && existingTask.taskType === taskData.taskType)) {
+                showToast(t('projectBoard.typeRequired', document.documentElement.lang === 'en' ? 'Select a task type for this project.' : 'Bitte einen Task-Typ dieses Projekts auswählen.'), 'warning');
+                return;
+            }
             if (isNewTask) {
                 if (newTaskProjectColumnId)
                     taskData.projectBoardColumnId = newTaskProjectColumnId;
@@ -3980,12 +4065,27 @@
                     showToast(t('hierarchy.projectKeyRequired', 'Bitte zuerst in Kunden und Projekte ein Projektkürzel hinterlegen.'), 'warning');
                     return;
                 }
+                if (!newTaskProjectColumnId) {
+                    try {
+                        const board = await window.ProjectBoardAPI.getBoard(selectedProjectId);
+                        if (board.projectId !== selectedProjectId || !Array.isArray(board.columns))
+                            throw new Error('Invalid project board response');
+                        projectBoardsById.set(selectedProjectId, board);
+                        const targetId = masterTargetId({ projectId: selectedProjectId, taskType: taskData.taskType, column: '' }, newTaskColumn);
+                        if (!targetId || !typeAllows({ projectId: selectedProjectId }, taskData.taskType, targetId)) {
+                            showToast(t('tableBulk.invalidType', 'Der Task-Typ ist für den aktuellen Status nicht zulässig.'), 'warning');
+                            return;
+                        }
+                    } catch (error) {
+                        showToast(t('projectBoard.loadFailed', 'Projektboard konnte nicht geladen werden: {error}', { error: error.message }), 'warning');
+                        return;
+                    }
+                }
             }
             if (taskId) {
                 const task = tasks.find(t => t.id === taskId);
-                if (task && task.column !== "Backlog" && task.taskType !== taskData.taskType) {
-                    const allowed = workflowPaths[taskData.taskType]?.path;
-                    if (!allowed || !allowed.includes(task.column)) {
+                if (task && task.projectId === selectedProjectId && task.taskType !== taskData.taskType) {
+                    if (!typeAllows(task, taskData.taskType, task.projectBoardColumnId)) {
                         showToast(t('task.invalidTypeChange', 'Änderung des Typs verweigert: Die aktuelle Spalte "{column}" ist für den neuen Typ nicht zulässig!', { column: getColLabel(task.column) }));
                         return;
                     }
@@ -3994,6 +4094,10 @@
                 if (!success) return;
             } else {
                 if (newTaskProjectColumnId && activeProjectBoardId) {
+                    if (!typeAllows({ projectId: selectedProjectId }, taskData.taskType, newTaskProjectColumnId)) {
+                        showToast(t('tableBulk.invalidType', 'Der Task-Typ ist für den aktuellen Status nicht zulässig.'), 'warning');
+                        return;
+                    }
                     const projectColumn = activeProjectBoard?.columns.find(column => column.id === newTaskProjectColumnId);
                     if (projectColumn) {
                         const targetLane = projectColumn.showSubLanes ? 'Doing' : null;
@@ -4155,6 +4259,7 @@
             updateAllDropdowns();
             renderModalTagsSelection();
             await loadTaskHierarchy(task.deliverableId);
+            form.querySelector('#modal-type').value = task.taskType;
         }
 
         window.selectTask = function(taskId, event) {
@@ -4312,6 +4417,226 @@
             error.classList.toggle('hidden', !message);
         }
 
+        let managedTypes = [];
+        let managedTags = [];
+        let projectConfigBusy = false;
+        let projectConfigLoaded = false;
+        const managerText = (de, en) => document.documentElement.lang === 'en' ? en : de;
+        function projectConfigurationError(error) {
+            const messages = {
+                Duplicate: ['Dieser Name ist im Projekt bereits vergeben.', 'This name already exists in the project.'],
+                InUse: ['Der Eintrag wird verwendet oder eine belegte Spalte aus dem Workflow entfernt.', 'The entry is in use or an occupied column was removed from its workflow.'],
+                LastType: ['Der letzte Task-Typ des Projekts kann nicht gelöscht werden.', 'The last task type in the project cannot be deleted.'],
+                Invalid: ['Die Projektkonfiguration ist ungültig. Namen, Farbe, Reihenfolge und Spalten prüfen.', 'The project configuration is invalid. Check the name, color, sort order and columns.'],
+                NotFound: ['Der Eintrag wurde nicht gefunden. Bitte die Verwaltung erneut öffnen.', 'The entry was not found. Reopen the manager.']
+            };
+            const message = messages[error.code];
+            if (message) return managerText(...message);
+            if (error.status === 403) return managerText('Nur Administratoren und Projektleiter dürfen diese Konfiguration ändern.', 'Only administrators and project leads can change this configuration.');
+            return error.message || t('common.unknownError', 'Unbekannter Fehler');
+        }
+        function translateProjectConfiguration() {
+            const labels = {
+                name: ['Name', 'Name'], color: ['Farbe', 'Color'], order: ['Reihenfolge', 'Sort order'],
+                allowed: ['Zulässige Spalten', 'Allowed columns'], create: ['Erstellen', 'Create'],
+                save: ['Speichern', 'Save'], cancel: ['Abbrechen', 'Cancel'], delete: ['Löschen', 'Delete'],
+                backlogNote: [' (immer erlaubt)', ' (always allowed)']
+            };
+            document.getElementById('project-types-heading').textContent = managerText('Task-Typen', 'Task types');
+            document.getElementById('project-types-help').textContent = managerText('Workflow: zulässige Projektspalten auswählen.', 'Workflow: select allowed project columns.');
+            document.getElementById('project-add-type').textContent = managerText('+ Task-Typ', '+ Task type');
+            document.getElementById('project-add-tag').textContent = '+ Tag';
+            document.querySelectorAll('[data-project-config-text]').forEach(element => {
+                const text = labels[element.dataset.projectConfigText];
+                if (text) element.textContent = managerText(...text);
+            });
+            if (activeProjectBoard)
+                document.getElementById('project-board-modal-title').textContent =
+                    t('projectBoard.manageTitle', managerText('Projektboard verwalten: {project}', 'Manage project board: {project}'), { project: activeProjectBoard.projectName });
+        }
+        window.addEventListener('languagechange', translateProjectConfiguration);
+
+        async function loadProjectConfiguration(projectId) {
+            const [types, tags] = await Promise.all([
+                window.ProjectBoardAPI.getTaskTypes(projectId),
+                window.ProjectBoardAPI.getTags(projectId)
+            ]);
+            if (!Array.isArray(types) || !Array.isArray(tags) ||
+                types.some(type => !type || (type.projectId && type.projectId !== projectId) ||
+                    typeof type.name !== 'string' || !/^#[0-9a-f]{6}$/i.test(type.color) ||
+                    !Array.isArray(type.path) || type.path.some(id => typeof id !== 'string')) ||
+                tags.some(tag => !tag || (tag.projectId && tag.projectId !== projectId) ||
+                    typeof tag.name !== 'string' || !/^#[0-9a-f]{6}$/i.test(tag.color) ||
+                    !Number.isInteger(tag.sortOrder) || tag.sortOrder < 0))
+                throw new Error(managerText('Ungültige Projektkonfiguration.', 'Invalid project configuration.'));
+            if (activeProjectBoardId !== projectId) return;
+            managedTypes = types;
+            managedTags = tags;
+            projectConfigLoaded = true;
+            renderProjectConfiguration();
+        }
+
+        function renderProjectConfiguration() {
+            if (!activeProjectBoard) return;
+            document.getElementById('project-add-type').disabled = !projectConfigLoaded;
+            document.getElementById('project-add-tag').disabled = !projectConfigLoaded;
+            for (const [kind, entries] of [['type', managedTypes], ['tag', managedTags]]) {
+                const container = document.getElementById(kind === 'type' ? 'project-task-types' : 'project-tags');
+                container.replaceChildren();
+                for (const entry of entries) {
+                    const row = document.createElement('div');
+                    row.className = 'p-3 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-700 dark:text-slate-200';
+                    const fields = document.createElement('div');
+                    fields.className = 'flex flex-wrap gap-2 items-end';
+                    const label = (key, control) => {
+                        const element = document.createElement('label');
+                        element.className = 'flex flex-col gap-1 text-xs';
+                        const title = document.createElement('span');
+                        title.dataset.projectConfigText = key;
+                        element.append(title, control);
+                        return element;
+                    };
+                    const name = document.createElement('input');
+                    name.type = 'text';
+                    name.maxLength = 100;
+                    name.value = entry.name;
+                    name.className = 'rounded border border-slate-300 text-slate-900 px-2 py-1';
+                    const color = document.createElement('input');
+                    color.type = 'color';
+                    color.value = /^#[0-9a-f]{6}$/i.test(entry.color) ? entry.color : '#64748b';
+                    fields.append(label('name', name), label('color', color));
+                    let order;
+                    if (kind === 'tag') {
+                        order = document.createElement('input');
+                        order.type = 'number';
+                        order.min = '0';
+                        order.step = '1';
+                        order.value = entry.sortOrder;
+                        order.className = 'w-24 rounded border border-slate-300 text-slate-900 px-2 py-1';
+                        fields.append(label('order', order));
+                    }
+                    const save = document.createElement('button');
+                    save.type = 'button';
+                    save.className = 'bg-blue-600 text-white rounded px-3 py-1';
+                    save.dataset.projectConfigText = entry.isNew ? 'create' : 'save';
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.className = 'text-red-600 px-2 py-1';
+                    remove.dataset.projectConfigText = entry.isNew ? 'cancel' : 'delete';
+                    fields.append(save, remove);
+                    row.append(fields);
+                    const checks = [];
+                    if (kind === 'type') {
+                        const group = document.createElement('fieldset');
+                        group.className = 'mt-2 flex flex-wrap gap-3';
+                        const legend = document.createElement('legend');
+                        legend.dataset.projectConfigText = 'allowed';
+                        group.append(legend);
+                        const columns = [...activeProjectBoard.columns].sort((a, b) => a.sortOrder - b.sortOrder);
+                        for (const column of columns) {
+                            const check = document.createElement('input');
+                            check.type = 'checkbox';
+                            check.value = column.id;
+                            const isBacklog = column.masterColumnName === 'Backlog';
+                            check.checked = isBacklog || entry.path.includes(column.id);
+                            check.disabled = isBacklog;
+                            const checkLabel = document.createElement('label');
+                            checkLabel.className = 'inline-flex items-center gap-1';
+                            checkLabel.append(check, document.createTextNode(column.name));
+                            if (isBacklog) {
+                                const note = document.createElement('span');
+                                note.dataset.projectConfigText = 'backlogNote';
+                                checkLabel.append(note);
+                            }
+                            group.append(checkLabel);
+                            checks.push(check);
+                        }
+                        row.append(group);
+                    }
+                    save.addEventListener('click', async () => {
+                        const value = kind === 'type'
+                            ? { name: name.value.trim(), color: color.value, path: checks.filter(check => check.checked && !check.disabled).map(check => check.value) }
+                            : { name: name.value.trim(), color: color.value, sortOrder: Number(order.value) };
+                        if (!value.name || (kind === 'tag' && (order.value.trim() === '' || !Number.isInteger(value.sortOrder) || value.sortOrder < 0))) {
+                            setProjectBoardModalError(!value.name
+                                ? managerText('Bitte einen Namen eingeben.', 'Enter a name.')
+                                : managerText('Bitte eine gültige Reihenfolge eingeben.', 'Enter a valid sort order.'));
+                            return;
+                        }
+                        await mutateProjectConfiguration(kind, entry, value);
+                    });
+                    remove.addEventListener('click', async () => {
+                        if (entry.isNew) {
+                            entries.splice(entries.indexOf(entry), 1);
+                            renderProjectConfiguration();
+                        } else if (confirm(managerText(`„${entry.name}“ löschen?`, `Delete "${entry.name}"?`))) {
+                            await mutateProjectConfiguration(kind, entry, null);
+                        }
+                    });
+                    container.append(row);
+                }
+            }
+            translateProjectConfiguration();
+        }
+
+        async function mutateProjectConfiguration(kind, entry, value) {
+            if (projectConfigBusy || !activeProjectBoard?.canManage) return;
+            const projectId = activeProjectBoardId;
+            const buttons = [...document.querySelectorAll('#project-board-modal button')];
+            const states = buttons.map(button => button.disabled);
+            projectConfigBusy = true;
+            buttons.forEach(button => { button.disabled = true; });
+            let saved = false;
+            try {
+                const api = window.ProjectBoardAPI;
+                if (kind === 'type') {
+                    if (!value) await api.deleteTaskType(projectId, entry.name);
+                    else if (entry.isNew) await api.createTaskType(projectId, value);
+                    else await api.updateTaskType(projectId, entry.name, value);
+                } else {
+                    if (!value) await api.deleteTag(projectId, entry.name);
+                    else if (entry.isNew) await api.createTag(projectId, value);
+                    else await api.updateTag(projectId, entry.name, value);
+                }
+                saved = true;
+                projectConfigLoaded = false;
+                const [configuration] = await Promise.allSettled([
+                    loadProjectConfiguration(projectId), loadTasksFromCloud()
+                ]);
+                if (configuration.status === 'rejected') throw configuration.reason;
+                if (taskDataStatus !== 'ready' || !taskTypesAvailable || !tagsAvailable)
+                    throw new Error(managerText('Aktuelle Daten konnten nicht geladen werden.', 'Could not refresh the current data.'));
+                if (window.viewTabs?.current() === 'list') await window.hierarchyView.refreshTasks();
+                updateAllDropdowns();
+                renderBoard();
+                setProjectBoardModalError();
+            } catch (error) {
+                if (!projectConfigLoaded) {
+                    managedTypes = [];
+                    managedTags = [];
+                    renderProjectConfiguration();
+                }
+                const message = projectConfigurationError(error);
+                setProjectBoardModalError(saved
+                    ? `${managerText('Änderung gespeichert, aber Aktualisierung fehlgeschlagen. Bitte neu laden.', 'Change saved, but refresh failed. Reload the page.')} ${message}`
+                    : message);
+            } finally {
+                buttons.forEach((button, index) => { button.disabled = states[index]; });
+                projectConfigBusy = false;
+                document.getElementById('project-add-type').disabled = !projectConfigLoaded;
+                document.getElementById('project-add-tag').disabled = !projectConfigLoaded;
+            }
+        }
+
+        document.getElementById('project-add-type').addEventListener('click', () => {
+            managedTypes.push({ name: '', color: '#64748b', path: [], isNew: true });
+            renderProjectConfiguration();
+        });
+        document.getElementById('project-add-tag').addEventListener('click', () => {
+            managedTags.push({ name: '', color: '#64748b', sortOrder: managedTags.reduce((max, tag) => Math.max(max, tag.sortOrder), -1) + 1, isNew: true });
+            renderProjectConfiguration();
+        });
+
         function populateProjectBoardMasterSelect(select, selected = '') {
             select.replaceChildren();
             (activeProjectBoard?.masterColumns || []).forEach(column =>
@@ -4322,9 +4647,11 @@
         async function refreshProjectBoard() {
             if (!activeProjectBoardId) return;
             activeProjectBoard = await window.ProjectBoardAPI.getBoard(activeProjectBoardId);
+            projectBoardsById.set(activeProjectBoardId, activeProjectBoard);
             updateProjectBoardControls();
             renderBoard();
             renderProjectBoardColumnList();
+            renderProjectConfiguration();
         }
 
         let draggedProjectColumnRow = null;
@@ -4536,11 +4863,16 @@
 
         window.openProjectBoardManager = async function() {
             if (!activeProjectBoardId || !activeProjectBoard?.canManage) return;
+            if (selectedTaskId && !closeTaskEditorForAction(selectedTaskId)) return;
             setProjectBoardModalError();
+            managedTypes = [];
+            managedTags = [];
+            projectConfigLoaded = false;
+            renderProjectConfiguration();
             try {
                 await refreshProjectBoard();
                 document.getElementById('project-board-modal-title').textContent =
-                    t('projectBoard.manageTitle', 'Projektboard verwalten: {project}', { project: activeProjectBoard.projectName });
+                    t('projectBoard.manageTitle', managerText('Projektboard verwalten: {project}', 'Manage project board: {project}'), { project: activeProjectBoard.projectName });
                 const masterSelect = document.getElementById('project-board-new-column-master');
                 const showSubLanes = document.getElementById('project-board-new-column-show-sub-lanes');
                 populateProjectBoardMasterSelect(masterSelect, 'ToDo');
@@ -4551,10 +4883,11 @@
                     if (showSubLanes.disabled) showSubLanes.checked = false;
                 };
                 document.getElementById('project-board-modal').classList.remove('hidden');
+                await loadProjectConfiguration(activeProjectBoardId);
                 await loadProjectBoardLeads();
             } catch (error) {
                 console.error('Could not open project board manager:', error);
-                setProjectBoardModalError(error.message || t('common.unknownError', 'Unbekannter Fehler'));
+                setProjectBoardModalError(projectConfigurationError(error));
                 document.getElementById('project-board-modal').classList.remove('hidden');
             }
         }
@@ -4603,9 +4936,10 @@
         function renderModalTagsSelection() {
             const container = document.getElementById('modal-tags-selection');
             container.replaceChildren();
-            for (const tag of new Set([...Object.keys(tagsConfig), ...selectedModalTags])) {
+            const config = projectTags(document.getElementById('modal-project').value);
+            for (const tag of new Set([...orderedProjectTags(document.getElementById('modal-project').value).map(item => item.name), ...selectedModalTags])) {
                 const isSelected = selectedModalTags.includes(tag);
-                const color = safeTagColor(tagsConfig[tag]);
+                const color = safeTagColor(config[tag]);
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'text-[11px] px-2.5 py-1 rounded font-semibold border transition-all duration-200';
@@ -4629,16 +4963,23 @@
 
         function updateConfiguredDropdowns() {
             const modalTypeSelect = document.getElementById('modal-type');
-            const selectedModalVal = modalTypeSelect.value || "";
+            const projectId = document.getElementById('modal-project').value;
+            const task = tasks.find(item => item.id === document.getElementById('modal-task-id').value);
+            const selectedModalVal = modalTypeSelect.value || (task?.projectId === projectId ? task.taskType : '');
             modalTypeSelect.replaceChildren();
-            Object.keys(workflowPaths).forEach(type => {
+            modalTypeSelect.add(new Option(t('hierarchy.select', 'Bitte auswählen'), ''));
+            Object.keys(projectTypes(projectId)).forEach(type => {
                 const option = document.createElement('option');
                 option.value = type;
                 option.textContent = type;
                 modalTypeSelect.append(option);
             });
-            if (selectedModalVal && workflowPaths[selectedModalVal]) {
+            if (task?.projectId === projectId && !Object.hasOwn(projectTypes(projectId), task.taskType))
+                modalTypeSelect.add(new Option(task.taskType, task.taskType));
+            if (selectedModalVal && [...modalTypeSelect.options].some(option => option.value === selectedModalVal)) {
                 modalTypeSelect.value = selectedModalVal;
+            } else if (!task && projectId && modalTypeSelect.options.length > 1) {
+                modalTypeSelect.selectedIndex = 1;
             }
             renderTypeFilterDropdown();
         }
@@ -5974,9 +6315,18 @@
 
             // Initial data load and render
             updateAllDropdowns();
-            document.getElementById('modal-customer').addEventListener('change', () => renderTaskProjects());
+            document.getElementById('modal-customer').addEventListener('change', () => {
+                renderTaskProjects();
+                selectedModalTags = [];
+                updateConfiguredDropdowns();
+                renderModalTagsSelection();
+            });
             document.getElementById('modal-project').addEventListener('change', () => {
                 renderTaskDeliverables();
+                selectedModalTags = [];
+                document.getElementById('modal-type').value = '';
+                updateConfiguredDropdowns();
+                renderModalTagsSelection();
                 if (!document.getElementById('modal-task-id').value) {
                     const assignee = document.getElementById('modal-assigneeId');
                     const project = taskHierarchy.projects.find(item => item.id === document.getElementById('modal-project').value);

@@ -32,7 +32,10 @@ function harness(task, projectBoard = null, language = 'en', editTitle = null) {
     };
     runInNewContext(code, {
         window, document: { createElement: () => new Element(), body, documentElement: { lang: language } },
-        getTaskById: () => task, workflowPaths: { Feature: { path: ['ToDo', 'Done'] } },
+        getTaskById: () => task, boardColumns: ['ToDo', 'Analysis', 'InProgress', 'Done'],
+        projectBoardsById: new Map(),
+        masterTargetId: (item, column) => column,
+        typeAllows: (item, type, column) => ['Backlog', 'ToDo', 'Done', 'a', 'b'].includes(column),
         activeProjectBoardId: projectBoard ? 'project' : '', activeProjectBoard: projectBoard,
         t: (key, fallback) => fallback, getColLabel: column => column, showToast() {}
     });

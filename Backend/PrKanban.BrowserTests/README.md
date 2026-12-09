@@ -63,7 +63,7 @@ Ein weiterer Test speichert einen Task-Titel mit
 XSS-Payload und prüft nach Neuladen die Darstellung als Text auf der Karte.
 Externe Browseranfragen werden blockiert; lokale Tailwind- und Font-Awesome-Assets
 und der PDF-Export werden im Browser geprüft. Weitere Fälle prüfen unter
-anderem Tag-Import, historische Tagquellen, Swimlanes und den Logout während
+anderem Swimlanes und den Logout während
 noch laufender Authentifizierungs- und Taskanfragen. Checklisten werden über
 Anlegen, Bearbeiten und Neuladen geprüft; Fehler bei der Sitzungsprüfung müssen
 sichtbar sein. Ein weiterer Test prüft Auswahl, Speichern und Entfernen von
@@ -71,5 +71,14 @@ Anhängen im Task-Editor mit simulierten Anhangs-API-Antworten; er testet weder
 Defender noch einen echten Datei-Upload auf dem Server.
 Board- und Hierarchieansicht werden mit aktiven Filtern und Archivschalter geprüft;
 Filter-Reload, verzögertes Laden und Fehlerzustände werden ebenfalls geprüft.
-Historische Tagquellen werden für UI-Tests simuliert; der gemeinsame Tag-Import
-läuft dabei über die echte API und die isolierte Testdatenbank.
+Die frühere globale Typ- und Tag-Verwaltung einschließlich Import historischer
+Tagquellen wurde entfernt. `project-config.spec.mjs` prüft projektbezogene Typen und Tags
+mit simulierten API-Antworten, einschließlich gleichnamiger Einträge und lokaler
+Workflow-Spalten. Diese Tests benötigen keinen Backend-Host und können mit
+vorhandenem Node 24, Playwright und Chromium direkt ausgeführt werden:
+
+```powershell
+Set-Location Backend\PrKanban.BrowserTests
+$env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path .cache\ms-playwright).Path
+node node_modules\@playwright\test\cli.js test project-config.spec.mjs
+```

@@ -93,13 +93,18 @@ const csrfWriteRoutes = [
     csrfWriteRoute('DELETE', '/api/v1/admin/translations/{key}', 'admin', 'Admin checked in action', { pathParameters: { key: 'csrf-key' } }),
     csrfWriteRoute('POST', '/api/v1/admin/database/backups', 'admin', 'Admin role'),
 
-    csrfWriteRoute('POST', '/api/v1/task-types', 'admin', 'Admin role'),
-    csrfWriteRoute('PUT', '/api/v1/task-types', 'admin', 'Admin role', { query: '?name=csrf-type' }),
-    csrfWriteRoute('DELETE', '/api/v1/task-types', 'admin', 'Admin role', { query: '?name=csrf-type' }),
-    csrfWriteRoute('POST', '/api/v1/tags', 'admin', 'Admin role'),
-    csrfWriteRoute('PUT', '/api/v1/tags', 'admin', 'Admin role', { query: '?name=csrf-tag' }),
-    csrfWriteRoute('DELETE', '/api/v1/tags', 'admin', 'Admin role', { query: '?name=csrf-tag' }),
-    csrfWriteRoute('POST', '/api/v1/tags/import', 'admin', 'Admin role'),
+    csrfWriteRoute('POST', '/api/v1/project-boards/{projectId}/task-types', 'admin', 'Admin or project lead',
+        { pathParameters: { projectId: 'csrf-project' } }),
+    csrfWriteRoute('PUT', '/api/v1/project-boards/{projectId}/task-types', 'admin', 'Admin or project lead',
+        { pathParameters: { projectId: 'csrf-project' }, query: '?name=csrf-type' }),
+    csrfWriteRoute('DELETE', '/api/v1/project-boards/{projectId}/task-types', 'admin', 'Admin or project lead',
+        { pathParameters: { projectId: 'csrf-project' }, query: '?name=csrf-type' }),
+    csrfWriteRoute('POST', '/api/v1/project-boards/{projectId}/tags', 'admin', 'Admin or project lead',
+        { pathParameters: { projectId: 'csrf-project' } }),
+    csrfWriteRoute('PUT', '/api/v1/project-boards/{projectId}/tags', 'admin', 'Admin or project lead',
+        { pathParameters: { projectId: 'csrf-project' }, query: '?name=csrf-tag' }),
+    csrfWriteRoute('DELETE', '/api/v1/project-boards/{projectId}/tags', 'admin', 'Admin or project lead',
+        { pathParameters: { projectId: 'csrf-project' }, query: '?name=csrf-tag' }),
     csrfWriteRoute('PUT', '/api/v1/board-wip-limits', 'user', 'Admin or User'),
     csrfWriteRoute('POST', '/api/v1/billing-report/export', 'user', 'Admin or User'),
     csrfWriteRoute('POST', '/api/v1/task-table/export', 'user', 'Admin or User')
@@ -393,15 +398,16 @@ test('auth, CSRF, task metadata and backup integration', async t => {
     assert.equal(roleChangeUserResponse.status, 201);
     const roleChangeUser = await roleChangeUserResponse.json();
     const roleChangeSession = await login('role-change@example.test');
-    const roleTag = { name: 'Role change tag', color: '#123456', sortOrder: 0 };
-    assert.equal((await request('/api/v1/tags', 'POST', roleTag, roleChangeSession)).status, 201);
+    const roleTranslation = { category: 'Test', german: 'Rolle', english: 'Role' };
+    const roleTranslationPath = '/api/v1/admin/translations/test.role-change';
+    assert.equal((await request(roleTranslationPath, 'POST', roleTranslation, roleChangeSession)).status, 201);
     const roleChangePath = `/api/v1/admin/users/${roleChangeUser.id}`;
     const roleChangeBody = { email: roleChangeUser.email, name: roleChangeUser.name, active: true };
     assert.equal((await request(roleChangePath, 'PUT', { ...roleChangeBody, role: 'User' }, creator)).status, 200);
-    assert.equal((await request('/api/v1/tags?name=Role%20change%20tag', 'DELETE', undefined, roleChangeSession)).status, 403);
+    assert.equal((await request(roleTranslationPath, 'DELETE', undefined, roleChangeSession)).status, 403);
     assert.equal((await request('/api/v1/tasks', 'GET', undefined, roleChangeSession)).status, 200);
     assert.equal((await request(roleChangePath, 'PUT', { ...roleChangeBody, role: 'Admin' }, creator)).status, 200);
-    assert.equal((await request('/api/v1/tags?name=Role%20change%20tag', 'DELETE', undefined, roleChangeSession)).status, 204);
+    assert.equal((await request(roleTranslationPath, 'DELETE', undefined, roleChangeSession)).status, 204);
     assert.equal((await request(roleChangePath, 'PUT', { ...roleChangeBody, role: 'User' }, creator)).status, 200);
     const anotherUsersToken = await fetch(`${base}/api/v1/tasks`, {
         method: 'POST',
@@ -537,10 +543,6 @@ test('auth, CSRF, task metadata and backup integration', async t => {
         {
             body: { title: 'P12 invalid deliverable', deliverableId: 'missing-deliverable' },
             error: { code: 'INVALID_DELIVERABLE', message: 'A valid deliverable is required.' }
-        },
-        {
-            body: { title: 'P12 invalid type', deliverableId: deliverable.id, taskType: 'P12 unknown type' },
-            error: { code: 'INVALID_TASK_TYPE', message: 'The selected task type no longer exists. Reload the board.' }
         }
     ];
     for (const { body, error } of invalidCreateCases) {
@@ -548,6 +550,13 @@ test('auth, CSRF, task metadata and backup integration', async t => {
         assert.equal(response.status, 400, await response.clone().text());
         assert.deepEqual(await response.json(), { success: false, error });
     }
+    const invalidType = await request(taskListPath, 'POST', {
+        title: 'P12 invalid type', deliverableId: deliverable.id, taskType: 'P12 unknown type'
+    }, creator);
+    assert.equal(invalidType.status, 400);
+    const invalidTypeProblem = await invalidType.json();
+    assert.equal(invalidTypeProblem.title, 'Invalid project assignment.');
+    assert.match(invalidTypeProblem.detail, /P12 unknown type/);
     const invalidProjectColumn = await request(taskListPath, 'POST', {
         title: 'P12 invalid project column',
         deliverableId: deliverable.id,
@@ -876,6 +885,12 @@ test('auth, CSRF, task metadata and backup integration', async t => {
     const csrfBoard = await (await request(`/api/v1/project-boards/${csrfProject.id}`, 'GET', undefined, creator)).json();
     await assertCsrfPassed(`/api/v1/project-boards/${csrfProject.id}/columns/order`, 'PUT',
         { columnIds: csrfBoard.columns.map(column => column.id) }, editor, 204, 'PUT project-board column order');
+    const typesPath = `/api/v1/project-boards/${csrfProject.id}/task-types`;
+    const projectTypes = await (await request(typesPath, 'GET', undefined, creator)).json();
+    const taskType = projectTypes.find(type => type.name === csrfTask.taskType);
+    assert.ok(taskType);
+    await assertCsrfPassed(`${typesPath}?name=${encodeURIComponent(taskType.name)}`, 'PUT',
+        { ...taskType, path: [...taskType.path, csrfColumn.id] }, editor, 200, 'Allow project column for task type');
     await assertCsrfPassed(`/api/v1/project-boards/${csrfProject.id}/tasks/${csrfTask.id}/position`, 'PUT',
         { projectBoardColumnId: csrfColumn.id }, editor, 204, 'PUT project-board task position');
     await assertCsrfPassed('/api/v1/board-wip-limits', 'PUT', {
@@ -885,6 +900,8 @@ test('auth, CSRF, task metadata and backup integration', async t => {
     assert.ok(csrfInProgressColumn, 'isolated project has its default InProgress board column');
     await assertCsrfPassed(`/api/v1/project-boards/${csrfProject.id}/tasks/${csrfTask.id}/position`, 'PUT',
         { projectBoardColumnId: csrfInProgressColumn.id }, editor, 204, 'PUT project-board task position');
+    await assertCsrfPassed(`${typesPath}?name=${encodeURIComponent(taskType.name)}`, 'PUT',
+        taskType, editor, 200, 'Remove unused project column from task type');
     await assertCsrfPassed(`/api/v1/project-boards/${csrfProject.id}/columns/${csrfColumn.id}`, 'DELETE',
         undefined, editor, 204, 'DELETE project-board column');
 
@@ -903,27 +920,21 @@ test('auth, CSRF, task metadata and backup integration', async t => {
     await assertCsrfPassed('/api/v1/admin/translations/csrf.matrix', 'DELETE',
         undefined, creator, 204, 'DELETE admin translation');
 
-    const csrfTaskType = { name: 'CSRF matrix type', color: '#123456', path: ['ToDo', 'InProgress', 'Done'] };
-    await assertCsrfPassed('/api/v1/task-types', 'POST', csrfTaskType,
-        creator, 201, 'POST task type');
-    await assertCsrfPassed('/api/v1/task-types?name=CSRF%20matrix%20type', 'PUT',
-        { ...csrfTaskType, name: 'CSRF matrix type updated' }, creator, 200, 'PUT task type');
-    await assertCsrfPassed('/api/v1/task-types?name=CSRF%20matrix%20type%20updated', 'DELETE',
-        undefined, creator, 204, 'DELETE task type');
-    assert.equal((await request('/api/v1/task-types/import', 'POST', {
-        types: [{ name: 'Local only', color: '#654321', path: ['ToDo', 'Done'] }]
-    }, creator)).status, 405, 'browser-local task-type import is no longer available');
+    const csrfTaskType = { name: 'CSRF matrix type', color: '#123456', path: [csrfInProgressColumn.id] };
+    await assertCsrfPassed(typesPath, 'POST', csrfTaskType, editor, 201, 'POST project task type');
+    await assertCsrfPassed(`${typesPath}?name=CSRF%20matrix%20type`, 'PUT',
+        { ...csrfTaskType, name: 'CSRF matrix type updated' }, editor, 200, 'PUT project task type');
+    await assertCsrfPassed(`${typesPath}?name=CSRF%20matrix%20type%20updated`, 'DELETE',
+        undefined, editor, 204, 'DELETE project task type');
 
+    const tagsPath = `/api/v1/project-boards/${csrfProject.id}/tags`;
     const csrfTag = { name: 'CSRF tag', color: '#123456', sortOrder: 0 };
-    await assertCsrfPassed('/api/v1/tags', 'POST', csrfTag, creator, 201, 'POST tag');
-    await assertCsrfPassed('/api/v1/tags?name=CSRF%20tag', 'PUT',
-        { ...csrfTag, color: '#654321' }, creator, 200, 'PUT tag');
-    await assertCsrfPassed('/api/v1/tags/import', 'POST', {
-        configurations: [{ name: 'CSRF imported tag', color: '#123456', sortOrder: 0 }]
-    }, creator, 200, 'POST tag import');
-    await assertCsrfPassed('/api/v1/tags?name=CSRF%20tag', 'DELETE', undefined, creator, 204, 'DELETE tag');
-    await assertCsrfPassed('/api/v1/tags?name=CSRF%20imported%20tag', 'DELETE',
-        undefined, creator, 204, 'DELETE imported tag');
+    await assertCsrfPassed(tagsPath, 'POST', csrfTag, editor, 201, 'POST project tag');
+    await assertCsrfPassed(`${tagsPath}?name=CSRF%20tag`, 'PUT',
+        { ...csrfTag, color: '#654321' }, editor, 200, 'PUT project tag');
+    const sharedTags = await (await request('/api/v1/tags', 'GET', undefined, creator)).json();
+    assert.ok(sharedTags.some(tag => tag.projectId === csrfProject.id && tag.name === csrfTag.name && tag.color === '#654321'));
+    await assertCsrfPassed(`${tagsPath}?name=CSRF%20tag`, 'DELETE', undefined, editor, 204, 'DELETE project tag');
 
     const preservedTaskTags = JSON.stringify(['Task-only historical tag']);
     const beforeLegacyImport = new DatabaseSync(databasePath);
@@ -933,34 +944,6 @@ test('auth, CSRF, task metadata and backup integration', async t => {
     } finally {
         beforeLegacyImport.close();
     }
-    assert.equal((await request('/api/v1/tags/import', 'POST', {
-        configurations: [{ name: 'Old tag', color: '#123456', sortOrder: 0 }]
-    }, editor)).status, 403);
-    const legacyImport = await request('/api/v1/tags/import', 'POST', {
-        configurations: [{ name: 'Old tag', color: '#123456', sortOrder: 0 }]
-    }, creator);
-    assert.equal(legacyImport.status, 200, await legacyImport.clone().text());
-    const repeatedLegacyImport = await request('/api/v1/tags/import', 'POST', {
-        configurations: [{ name: 'Old tag', color: '#123456', sortOrder: 0 }]
-    }, creator);
-    assert.equal(repeatedLegacyImport.status, 200, await repeatedLegacyImport.clone().text());
-    const rejectedBatch = await request('/api/v1/tags/import', 'POST', {
-        configurations: [
-            { name: 'Atomic rejected tag', color: '#abcdef', sortOrder: 0 },
-            { name: 'Old tag', color: '#ffffff', sortOrder: 0 }
-        ]
-    }, creator);
-    assert.equal(rejectedBatch.status, 409);
-    const rejectedDetails = await rejectedBatch.text();
-    assert.ok(rejectedDetails, 'Import conflict response must identify the conflicting tags.');
-    assert.deepEqual(JSON.parse(rejectedDetails).conflictingNames, ['Old tag']);
-    const sharedTagsResponse = await request('/api/v1/tags', 'GET', undefined, creator);
-    const sharedTagsBody = await sharedTagsResponse.text();
-    assert.ok(sharedTagsBody, `Shared tag response is empty (HTTP ${sharedTagsResponse.status}).`);
-    const sharedTagsAfterLegacyImport = JSON.parse(sharedTagsBody);
-    assert.equal(sharedTagsAfterLegacyImport.filter(tag => tag.name === 'Old tag').length, 1);
-    assert.equal(sharedTagsAfterLegacyImport.find(tag => tag.name === 'Old tag').color, '#123456');
-    assert.ok(!sharedTagsAfterLegacyImport.some(tag => tag.name === 'Atomic rejected tag'));
     const afterLegacyImport = new DatabaseSync(databasePath);
     try {
         assert.equal(afterLegacyImport.prepare(
@@ -1175,7 +1158,7 @@ test('auth, CSRF, task metadata and backup integration', async t => {
     assert.equal((await htmlAccept.json()).status, 500);
 });
 
-test('shared board settings migrate, persist across users and restart, and validate their scope', async t => {
+test('shared WIP settings migrate, persist across users and restart, and validate their scope', async t => {
     const build = spawnSync('dotnet', ['build', join(backend, 'PrKanban.Backend.csproj'), '--no-restore'], { encoding: 'utf8' });
     assert.equal(build.status, 0, build.stdout + build.stderr);
     buildBootstrap();
@@ -1327,38 +1310,6 @@ test('shared board settings migrate, persist across users and restart, and valid
     assert.equal(editedComment.createdAt, comment.createdAt);
     assert.match(editedComment.body, /<em>Edited<\/em>/);
 
-    const typesUrl = '/api/v1/task-types';
-    const getTypes = async cookie => (await (await request(typesUrl, { cookie })).json());
-    const saveType = async (cookie, name, body) => request(`${typesUrl}?name=${encodeURIComponent(name)}`, {
-        method: 'PUT', cookie, body
-    });
-    const deleteType = async (cookie, name) => request(`${typesUrl}?name=${encodeURIComponent(name)}`, {
-        method: 'DELETE', cookie
-    });
-    assert.equal((await request(typesUrl)).status, 401);
-    let types = await getTypes(second);
-    assert.deepEqual(types.find(type => type.name === 'Legacy / Support').path,
-        ['ToDo', 'Analysis', 'InProgress', 'Done']);
-    assert.ok(types.some(type => type.name === 'Task'));
-    assert.ok(types.some(type => type.name === 'Installation'));
-    const custom = { name: 'New / Type', color: '#123456', path: ['ToDo', 'InProgress', 'Done'] };
-    assert.equal((await request(typesUrl, { method: 'POST', cookie: second, body: custom })).status, 403);
-    assert.equal((await request(typesUrl, { method: 'POST', cookie: first, body: custom })).status, 201);
-    assert.equal((await request(typesUrl, { method: 'POST', cookie: first, body: custom })).status, 409);
-    assert.equal((await getTypes(second)).find(type => type.name === custom.name).color, '#123456');
-    types = await getTypes(second);
-    assert.ok(types.some(type => type.name === 'Legacy / Support'));
-    assert.equal((await deleteType(first, 'Legacy / Support')).status, 409);
-    assert.equal((await saveType(first, 'Legacy / Support', {
-        name: 'Renamed / Legacy', color: '#abcdef', path: ['ToDo', 'Done']
-    })).status, 200);
-    const checkDb = new DatabaseSync(databasePath);
-    assert.equal(checkDb.prepare('SELECT "TaskType" FROM "Tasks" WHERE "Id" = ?').get('legacy-task').TaskType, 'Renamed / Legacy');
-    assert.equal(checkDb.prepare('SELECT COUNT(*) AS count FROM "Tasks"').get().count, 2);
-    checkDb.close();
-    assert.equal((await deleteType(first, 'Renamed / Legacy')).status, 409);
-    assert.equal((await deleteType(first, custom.name)).status, 204);
-
     const db = new DatabaseSync(databasePath);
     db.exec(`PRAGMA foreign_keys = ON;
         INSERT INTO "Customers" ("Id", "Name") VALUES ('customer', 'Customer');
@@ -1401,9 +1352,6 @@ test('shared board settings migrate, persist across users and restart, and valid
     assert.equal(sharedComments[0].id, comment.id);
     assert.equal((await request(`${commentsUrl}/${comment.id}`, { method: 'DELETE', cookie: afterRestart })).status, 204);
     assert.equal((await request(`${commentsUrl}/${comment.id}`, { method: 'DELETE', cookie: afterRestart })).status, 404);
-    types = await getTypes(afterRestart);
-    assert.ok(types.some(type => type.name === 'Renamed / Legacy' && type.color === '#abcdef'));
-    assert.ok(!types.some(type => type.name === custom.name));
     limits = (await (await request('/api/v1/board-wip-limits', { cookie: afterRestart })).json()).limits;
     assert.equal(limits.ToDo, null);
     assert.equal(limits['project:project1:column1:All'], 4);
