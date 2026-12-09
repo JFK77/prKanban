@@ -740,3 +740,10 @@
         @media (prefers-reduced-motion: reduce) {
             #backlog-panel, #backlog-content, #backlog-toggle { transition: none; }
         }
+
+        /* Task checklist drag & drop */
+        .checklist-drag-handle { cursor: grab; touch-action: none; }
+        .checklist-drag-handle:active { cursor: grabbing; }
+        .checklist-dragging { opacity: 0.5; }
+        .checklist-drop-above { box-shadow: 0 -2px 0 0 #3b82f6; }
+        .checklist-drop-below { box-shadow: 0 2px 0 0 #3b82f6; }

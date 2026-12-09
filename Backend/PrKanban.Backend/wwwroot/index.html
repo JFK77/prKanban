@@ -32,7 +32,7 @@
             console.error("GLOBAL ERROR:", event.message, "at", event.filename, "line", event.lineno);
         });
     </script>
-    <link rel="stylesheet" href="/board.css?v=2">
+    <link rel="stylesheet" href="/board.css?v=3">
 </head>
 
 <body class="min-h-screen flex flex-col bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-200 font-sans">
@@ -411,26 +411,26 @@
                         <p data-i18n="task.attachmentLimit" class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Bis zu 20 MB pro Datei. Beliebige Dateitypen; Anhänge werden heruntergeladen.</p>
                         <div id="task-attachment-list" class="mt-2 space-y-2"></div>
                     </div>
-                    <section id="task-checklists-section" class="space-y-3">
+                    <section id="task-checklists-section" class="space-y-3 border-b border-slate-200 pb-3 dark:border-slate-700">
                         <div class="flex items-center justify-between gap-3">
-                            <button id="task-checklists-toggle" type="button" aria-expanded="true" aria-controls="task-checklists-content" class="inline-flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                                <i id="task-checklists-chevron" class="fa-solid fa-chevron-down text-xs text-slate-400" aria-hidden="true"></i>
-                                <span data-i18n="task.checklists">Checklists</span>
-                                <span id="task-checklist-open-count" class="text-xs font-normal text-slate-500 dark:text-slate-400"></span>
-                            </button>
-                            <div class="flex items-center gap-2">
-                                <div id="task-checklist-progressbar" class="h-1.5 w-12 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700" role="progressbar" aria-label="Checklist progress" data-i18n-aria-label="task.checklists" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                            <div class="flex min-w-0 items-center gap-2">
+                                <button id="task-checklists-toggle" type="button" aria-expanded="true" aria-controls="task-checklists-content" class="inline-flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
+                                    <i id="task-checklists-chevron" class="fa-solid fa-chevron-down text-xs text-slate-400" aria-hidden="true"></i>
+                                    <span data-i18n="task.checklists">Checklists</span>
+                                    <span id="task-checklist-open-count" class="text-xs font-normal text-slate-500 dark:text-slate-400"></span>
+                                </button>
+                                <div id="task-checklist-progressbar" class="h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700" role="progressbar" aria-label="Checklist progress" data-i18n-aria-label="task.checklists" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                                     <div id="task-checklist-progress" class="h-full w-0 bg-slate-800 transition-all dark:bg-slate-200"></div>
                                 </div>
-                                <button id="task-add-checklist-top" type="button" aria-label="Add checklist" data-i18n-aria-label="task.addChecklist" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
-                                    <i class="fa-solid fa-plus text-xs" aria-hidden="true"></i>
-                                </button>
                             </div>
+                            <button id="task-add-checklist-top" type="button" aria-label="Add checklist" data-i18n-aria-label="task.addChecklist" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                                <i class="fa-solid fa-plus text-xs" aria-hidden="true"></i>
+                            </button>
                         </div>
                         <div id="task-checklists-content" class="space-y-3">
                             <div id="task-checklist-list" class="space-y-3"></div>
                             <p id="task-checklist-empty" data-i18n="task.noChecklists" class="hidden text-xs text-slate-500 dark:text-slate-400">No checklists yet.</p>
-                            <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-2 dark:border-slate-700">
+                            <div class="flex flex-wrap items-center justify-between gap-3">
                                 <label class="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                                     <input id="task-hide-completed" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500">
                                     <span data-i18n="task.hideCompleted">Hide completed</span>
@@ -1028,7 +1028,7 @@
     <script src="login-modal.js?v=3"></script>
 
 
-    <script type="module" src="board.js?v=dashboard-task-titles-2"></script>
+    <script type="module" src="board.js?v=checklist-reorder-1"></script>
 
     <!-- LOGIN MODAL DIALOG -->
     <div id="login-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">

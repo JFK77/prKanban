@@ -65,7 +65,9 @@ Externe Browseranfragen werden blockiert; lokale Tailwind- und Font-Awesome-Asse
 und der PDF-Export werden im Browser geprüft. Weitere Fälle prüfen unter
 anderem Swimlanes und den Logout während
 noch laufender Authentifizierungs- und Taskanfragen. Checklisten werden über
-Anlegen, Bearbeiten und Neuladen geprüft; Fehler bei der Sitzungsprüfung müssen
+Anlegen, Bearbeiten und Neuladen geprüft; Einklappen sowie das Neuanordnen von
+Checklisten und Einträgen werden über synthetische Drag-Ereignisse abgedeckt.
+Fehler bei der Sitzungsprüfung müssen
 sichtbar sein. Ein weiterer Test prüft Auswahl, Speichern und Entfernen von
 Anhängen im Task-Editor mit simulierten Anhangs-API-Antworten; er testet weder
 Defender noch einen echten Datei-Upload auf dem Server.

@@ -874,7 +874,8 @@ test('checklists persist through task creation, reload and editing', async ({ pa
   await expect(progress).toHaveAttribute('aria-valuenow', '100');
   await page.locator('#task-add-checklist-bottom').click();
   await expect(list.locator('section')).toHaveCount(2);
-  await list.locator('section').last().locator('button').first().click();
+  await list.locator('section').last()
+    .getByRole('button', { name: /Remove checklist|Checkliste entfernen/ }).click();
   await expect(list.locator('section')).toHaveCount(1);
   const updatedResponse = page.waitForResponse(response =>
     response.url().endsWith(`/api/v1/tasks/${task.id}`) && response.request().method() === 'PUT');
@@ -889,6 +890,64 @@ test('checklists persist through task creation, reload and editing', async ({ pa
   await page.locator('[data-board-action="add-task"]').click();
   await expect(page.locator('#task-checklist-empty')).toBeVisible();
   await expect(progress).toHaveAttribute('aria-valuenow', '0');
+});
+
+test('checklists support collapsing and drag reordering', async ({ page }) => {
+  await login(page);
+  await page.locator('[data-board-action="add-task"]').click();
+  const countBox = await page.locator('#task-checklist-open-count').boundingBox();
+  const progressBox = await page.locator('#task-checklist-progressbar').boundingBox();
+  expect(progressBox.x - (countBox.x + countBox.width)).toBeCloseTo(8, 0);
+  expect(progressBox.y + progressBox.height / 2)
+    .toBeCloseTo(countBox.y + countBox.height / 2, 0);
+  const section = page.locator('#task-checklists-section');
+  await expect(section).toHaveCSS('border-bottom-width', '1px');
+  const controls = page.locator('#task-hide-completed').locator('../..');
+  await expect(controls).toHaveCSS('border-top-width', '0px');
+  const controlsBox = await controls.boundingBox();
+  const sectionBoxBefore = await section.boundingBox();
+  const linkBox = await page.locator('#modal-d365-link').boundingBox();
+  expect(sectionBoxBefore.y + sectionBoxBefore.height)
+    .toBeGreaterThan(controlsBox.y + controlsBox.height);
+  expect(linkBox.y).toBeGreaterThan(sectionBoxBefore.y + sectionBoxBefore.height);
+  const list = page.locator('#task-checklist-list');
+  await page.locator('#task-add-checklist-top').click();
+  await page.locator('#task-add-checklist-bottom').click();
+  const sections = list.locator('section');
+  await expect(sections).toHaveCount(2);
+  await sections.nth(0).locator('input[type="text"]').first().fill('First list');
+  await sections.nth(1).locator('input[type="text"]').first().fill('Second list');
+  for (const text of ['Item A', 'Item B']) {
+    await sections.nth(0).locator('input[type="text"]').last().fill(text);
+    await sections.nth(0).locator('input[type="text"]').last().press('Enter');
+  }
+  const items = sections.nth(0).locator('[data-checklist-item-text]');
+  await expect(items).toHaveCount(2);
+
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  const targetRow = items.nth(0).locator('..');
+  const rowBox = await targetRow.boundingBox();
+  await items.nth(1).locator('..').dispatchEvent('dragstart', { dataTransfer });
+  await targetRow.dispatchEvent('dragover', { dataTransfer, clientY: Math.round(rowBox.y + 2) });
+  await targetRow.dispatchEvent('drop', { dataTransfer, clientY: Math.round(rowBox.y + 2) });
+  await expect(sections.nth(0).locator('[data-checklist-item-text]').first()).toHaveValue('Item B');
+
+  const sectionBox = await sections.nth(0).boundingBox();
+  await sections.nth(1).dispatchEvent('dragstart', { dataTransfer });
+  await sections.nth(0).dispatchEvent('dragover', { dataTransfer, clientY: Math.round(sectionBox.y + 2) });
+  await sections.nth(0).dispatchEvent('drop', { dataTransfer, clientY: Math.round(sectionBox.y + 2) });
+  await expect(sections.nth(0).locator('input[type="text"]').first()).toHaveValue('Second list');
+  await expect(sections.nth(1).locator('input[type="text"]').first()).toHaveValue('First list');
+
+  const collapseButton = sections.nth(1).locator('button').first();
+  await expect(collapseButton).toHaveAttribute('aria-expanded', 'true');
+  await collapseButton.click();
+  await expect(sections.nth(1).locator('[data-checklist-item-text]')).toHaveCount(0);
+  await expect(sections.nth(1).locator('button').first()).toHaveAttribute('aria-expanded', 'false');
+  await expect(sections.nth(1)).toContainText('0/2');
+  await sections.nth(1).locator('button').first().click();
+  await expect(sections.nth(1).locator('[data-checklist-item-text]')).toHaveCount(2);
+  await expect(sections.nth(1).locator('[data-checklist-item-text]').first()).toHaveValue('Item B');
 });
 
 test('create and move a task; reload and open its deep link', async ({ page, context }) => {

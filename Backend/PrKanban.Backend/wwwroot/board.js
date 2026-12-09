@@ -9,7 +9,7 @@
         import { showDayConflictDialog } from './day-conflict-dialog.mjs?v=1';
         import { sortTasksByPriority, computeNewOrder } from './task-order.mjs?v=1';
         import { primarySwimlaneId, secondarySwimlaneId, buildSwimlaneRows as groupSwimlaneRows } from './swimlanes.mjs?v=2';
-        import { createTaskChecklists } from './task-checklists.mjs?v=1';
+        import { createTaskChecklists } from './task-checklists.mjs?v=2';
         import { createTaskAttachments } from './task-attachments.mjs?v=1';
         import { filterBoardTasks, getContextTasks as getBoardContextTasks, matchesBoardFilters } from './board-filters.mjs?v=project-config-1';
         import { createTaskCardRenderer } from './task-card.mjs?v=project-config-1';
