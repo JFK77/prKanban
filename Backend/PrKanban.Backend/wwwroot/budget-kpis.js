@@ -2,6 +2,8 @@
 // Data sources: filtered tasks (global board filters), hierarchy budgets
 // (deliverable level) and per-task time entries supplied by the caller.
 
+import { taskLabel } from './kanban-kpis.js?v=8';
+
 const WEEK_COUNT = 10;
 
 function toNumber(value) {
@@ -501,7 +503,7 @@ function renderRiskRanking(model, t, openTask) {
     list.className = 'mt-3 space-y-2';
     const maxUtilization = Math.max(...model.risk.map(item => item.utilization), 1);
     for (const item of model.risk) {
-        const label = item.task.taskNumber || item.task.title;
+        const label = taskLabel(item.task);
         const row = document.createElement('button');
         row.type = 'button';
         row.className = 'w-full cursor-pointer rounded text-left text-xs text-slate-600 hover:text-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 dark:text-slate-300 dark:hover:text-blue-400';
@@ -510,9 +512,12 @@ function renderRiskRanking(model, t, openTask) {
         const head = document.createElement('div');
         head.className = 'flex justify-between gap-2';
         const name = document.createElement('span');
+        name.className = 'min-w-0 break-words';
         name.textContent = `${label} · ${item.referenceKind === 'budget' ? t('kpi.budgetShort', 'Budget') : t('kpi.estimateShort', 'Schätzung')} ${formatHours(item.referenceHours)}`;
         const value = document.createElement('span');
+        value.className = 'shrink-0';
         value.textContent = item.overrun > 0 ? `${formatPercent(item.utilization)} (+${formatHours(item.overrun)})` : formatPercent(item.utilization);
+        row.setAttribute('title', `${name.textContent}: ${value.textContent}`);
         head.append(name, value);
         const track = document.createElement('div');
         track.className = 'mt-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800';
@@ -545,7 +550,7 @@ function renderEstimateScatter(model, t, openTask) {
     svg.append(svgElement('line', { x1: x(0), y1: y(0), x2: x(max), y2: y(max), stroke: '#ef4444', 'stroke-dasharray': '4 3' }));
     addText(svg, 348, y(max) + 12, t('kpi.parityLine', 'Ist = Schätzung'), { 'text-anchor': 'end', fill: '#ef4444' });
     for (const point of model.scatter) {
-        const label = point.task.taskNumber || point.task.title;
+        const label = taskLabel(point.task);
         const dot = svgElement('circle', {
             cx: x(point.estimate), cy: y(point.actual), r: 4,
             fill: point.actual > point.estimate ? '#ef4444' : '#3b82f6',

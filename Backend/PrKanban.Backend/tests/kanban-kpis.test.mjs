@@ -132,6 +132,8 @@ test('individual chart points and aging bars open their own task', () => {
         const selected = [];
         const completed = task('done', [event(1, 'InProgress', '2026-11-02T00:00:00Z'), event(2, 'Done', '2026-11-04T00:00:00Z')]);
         const active = task('active', [event(3, 'InProgress', '2026-11-18T00:00:00Z')]);
+        Object.assign(completed, { taskNumber: 'PR-1', title: 'Fix <urgent> issue' });
+        Object.assign(active, { taskNumber: 'PR-2', title: 'Review design' });
         const data = calculateKanbanKpis([completed, active], now);
         const translate = (_key, fallback, values = {}) =>
             fallback.replace(/\{(\w+)\}/g, (_match, key) => values[key]);
@@ -140,6 +142,8 @@ test('individual chart points and aging bars open their own task', () => {
             const point = chart.children[0].children.find(child => child.tag === 'circle');
             assert.equal(point.attributes.role, 'button');
             assert.equal(point.attributes.tabindex, '0');
+            assert.equal(point.children[0].textContent, 'PR-1 — Fix <urgent> issue: 2.0 Tage (11-04)');
+            assert.match(point.attributes['aria-label'], /PR-1 — Fix <urgent> issue/);
             point.listeners.click();
             let prevented = false;
             point.listeners.keydown({ key: ' ', preventDefault: () => { prevented = true; } });
@@ -149,17 +153,25 @@ test('individual chart points and aging bars open their own task', () => {
         const chart = renderFlowChart('aging', data, translate, column => column, id => selected.push(id));
         const barButton = chart.children[0].children[0];
         assert.equal(barButton.tag, 'button');
+        assert.equal(barButton.children[0].children[0].textContent, 'PR-2 — Review design · InProgress');
+        assert.equal(barButton.attributes.title, 'PR-2 — Review design · InProgress: 2.5 Tage');
+        assert.match(barButton.attributes['aria-label'], /PR-2 — Review design/);
         barButton.listeners.click();
         assert.deepEqual(selected, ['done', 'done', 'done', 'done', 'active']);
 
         const duplicate = task('other', [event(4, 'InProgress', '2026-11-02T00:00:00Z'), event(5, 'Done', '2026-11-04T00:00:00Z')]);
+        duplicate.title = 'Second task';
         const overlap = renderFlowChart('scatter', calculateKanbanKpis([completed, duplicate], now),
             translate, column => column, id => selected.push(id));
         const points = overlap.children[0].children.filter(child => child.tag === 'circle');
         assert.equal(points.length, 1);
+        assert.equal(points[0].children[0].textContent,
+            'PR-1 — Fix <urgent> issue: 2.0 Tage (11-04)\nSecond task: 2.0 Tage (11-04)');
         points[0].listeners.click();
         const choices = overlap.children[1].children.filter(child => child.tag === 'button');
         assert.equal(choices.length, 2);
+        assert.match(choices[0].textContent, /PR-1 — Fix <urgent> issue/);
+        assert.match(choices[1].textContent, /Second task/);
         assert.equal(choices[0].focused, true);
         choices[1].listeners.click();
         assert.equal(selected.at(-1), 'other');

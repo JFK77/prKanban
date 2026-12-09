@@ -28,6 +28,24 @@ async function setup(page, options = {}) {
     projectId, projectBoardColumnId: `${projectId}-todo`, deliverableId: `d${index + 1}`,
     columnName: 'ToDo', subColumnName: 'Doing', tags: index === 0 && options.unknownTag ? ['Retired'] : ['Urgent'], userId: 'u1'
   }));
+  if (options.chartHistory) {
+    const time = daysAgo => new Date(Date.now() - daysAgo * 86400000).toISOString();
+    Object.assign(tasks[0], {
+      taskNumber: 'P1-1', columnName: 'Done', createdAt: time(4),
+      statusHistory: [
+        { id: 1, columnName: 'InProgress', occurredAt: time(3) },
+        { id: 2, columnName: 'Done', occurredAt: time(1) }
+      ]
+    });
+    Object.assign(tasks[1], {
+      taskNumber: 'P2-2', createdAt: time(4),
+      statusHistory: [{ id: 3, columnName: 'ToDo', occurredAt: time(2) }]
+    });
+  }
+  if (options.budgetCharts) {
+    Object.assign(tasks[0], { taskNumber: 'P1-1', title: 'Fix <urgent> issue', budgetHours: 4, estimatedHours: 3 });
+    Object.assign(tasks[1], { budgetHours: 8, estimatedHours: 6 });
+  }
   const writes = [];
   let projectConfigReads = 0;
   await page.route('**/*', async route => {
@@ -46,6 +64,14 @@ async function setup(page, options = {}) {
         deliverables: ['p1', 'p2'].map((id, i) => ({ id: `d${i + 1}`, name: `D${i + 1}`, projectId: id }))
       });
       if (url.pathname === '/api/v1/tasks') return json({ tasks, pagination: { total: tasks.length } });
+      if (options.budgetCharts && /^\/api\/tasks\/t[12]\/time-entries$/.test(url.pathname))
+        return json({ entries: [{ durationHours: 5, isBillable: true, startTime: '2026-12-01T10:00:00Z' }] });
+      if (/^\/api\/v1\/tasks\/t[12]$/.test(url.pathname) && method === 'PUT') {
+        const body = route.request().postDataJSON();
+        writes.push({ kind: 'task-update', body });
+        Object.assign(tasks.find(task => task.id === url.pathname.split('/').pop()), body);
+        return json({ data: body });
+      }
       if (url.pathname === '/api/v1/task-types') return json(types);
       if (url.pathname === '/api/v1/tags') return options.tagsUnavailable ? json({ title: 'Tags unavailable' }, 503) : json(tags);
       if (/\/comments$/.test(url.pathname)) return json([]);
@@ -120,6 +146,118 @@ test('same names keep their project colours, filters and editor choices', async 
   await second.click();
   await expect(page.locator('#modal-project')).toHaveValue('p2');
   await expect(page.locator('#modal-type option')).toHaveText(['Bitte auswählen', 'Bug', 'Feature']);
+  await expect(page.locator('#modal-tags-selection')).toContainText('Urgent');
+  await page.locator('#modal-tags-trigger').click();
+  await expect(page.locator('#modal-tags-options')).toContainText('Other');
+});
+
+test('historical charts include task titles in point and aging labels', async ({ page }) => {
+  await setup(page, { chartHistory: true });
+  await page.locator('#tab-dashboard').click();
+  const charts = page.locator('#kanban-kpis article');
+  for (const title of ['Control Chart', 'Cycle Time Scatterplot']) {
+    const chart = charts.filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+    const point = chart.locator('circle[role="button"]');
+    await expect(point.locator('title')).toContainText('P1-1 — Task 1');
+    await expect(point).toHaveAttribute('aria-label', /P1-1 — Task 1/);
+  }
+  const aging = charts.filter({ has: page.getByRole('heading', { name: 'Aging WIP Chart', exact: true }) });
+  const bar = aging.getByRole('button', { name: /P2-2 — Task 2/ });
+  await expect(bar).toContainText('P2-2 — Task 2');
+  await expect(bar).toHaveAttribute('title', /P2-2 — Task 2/);
+  await bar.click();
+  await expect(page.locator('#modal-title')).toHaveValue('Task 2');
+});
+
+test('budget charts show task titles in rankings and scatter tooltips', async ({ page }) => {
+  await setup(page, { budgetCharts: true });
+  await page.locator('#tab-dashboard').click();
+  await page.locator('#tab-budget-kpis').click();
+  const charts = page.locator('#budget-kpis article');
+  const ranking = charts.filter({ has: page.getByRole('heading', { name: 'Überschreitungs-Ranking', exact: true }) });
+  const bar = ranking.getByRole('button', { name: /P1-1 — Fix <urgent> issue/ });
+  await expect(bar).toContainText('P1-1 — Fix <urgent> issue');
+  await expect(bar).toHaveAttribute('title', /P1-1 — Fix <urgent> issue.*Budget/);
+  await expect(ranking.getByRole('button', { name: /Task 2/ })).toBeVisible();
+  const scatter = charts.filter({ has: page.getByRole('heading', { name: 'Schätzung vs. Ist', exact: true }) });
+  const point = scatter.locator('circle[role="button"]').filter({ has: page.locator('title', { hasText: 'P1-1 — Fix <urgent> issue' }) });
+  await expect(point.locator('title')).toContainText('Schätzung');
+  await expect(point.locator('title')).toContainText('Ist');
+  await expect(point).toHaveAttribute('aria-label', /P1-1 — Fix <urgent> issue/);
+  await expect(scatter.locator('circle title').filter({ hasText: 'Task 2' })).toHaveCount(1);
+  await bar.click();
+  await expect(page.locator('#modal-title')).toHaveValue('Fix <urgent> issue');
+});
+
+test('task tag picker filters, toggles, saves and isolates project choices', async ({ page }) => {
+  const writes = await setup(page);
+  await page.locator('.board-task-card[data-task-id="t2"]').click();
+  const trigger = page.locator('#modal-tags-trigger');
+  const search = page.locator('#modal-tags-search');
+  const options = page.locator('#modal-tags-options');
+  const chips = page.locator('#modal-tags-selection');
+  await expect(chips).toContainText('Urgent');
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(options.getByRole('button', { name: 'Urgent' })).toHaveAttribute('aria-pressed', 'true');
+  await search.fill('oth');
+  await expect(options.getByRole('button', { name: 'Urgent' })).toHaveCount(0);
+  await options.getByRole('button', { name: 'Other' }).click();
+  await expect(chips).toContainText('Other');
+  await expect(page.locator('#modal-tags-count')).toHaveText('2 ausgewählt');
+  expect(writes).toEqual([]);
+  await search.fill('missing');
+  await expect(options).toContainText('Keine passenden Tags');
+  await search.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await chips.getByRole('button', { name: 'Tag entfernen: Urgent' }).click();
+  await expect(chips).not.toContainText('Urgent');
+  await page.locator('#task-panel-save-btn').click();
+  await expect.poll(() => writes.find(write => write.kind === 'task-update')?.body.tags).toEqual(['Other']);
+  await page.locator('.board-task-card[data-task-id="t2"]').click();
+  await expect(chips).toContainText('Other');
+  await trigger.click();
+  await expect(search).toHaveValue('');
+  await page.locator('#modal-title').click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await page.locator('#task-hierarchy-section summary').click();
+  await page.locator('#modal-project').selectOption('p1');
+  await expect(chips.getByRole('button')).toHaveCount(0);
+  await trigger.click();
+  await expect(options).toContainText('Urgent');
+  await expect(options).not.toContainText('Other');
+});
+
+test('task tag picker supports English and preserves unknown tags', async ({ page }) => {
+  await setup(page, { language: 'en', unknownTag: true });
+  await page.locator('.board-task-card[data-task-id="t1"]').click();
+  await expect(page.locator('#modal-tags-label')).toHaveText('Assigned tags');
+  await expect(page.locator('#modal-tags-selection').getByRole('button', { name: 'Remove tag: Retired' })).toBeVisible();
+  await page.locator('#modal-tags-trigger').click();
+  await expect(page.locator('#modal-tags-search')).toHaveAttribute('placeholder', 'Filter tags...');
+  await expect(page.locator('#modal-tags-count')).toHaveText('1 selected');
+  await expect(page.locator('#modal-tags-options').getByRole('button', { name: 'Retired' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('task tag picker remains usable in a small panel and translates an open selection', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 550 });
+  await setup(page);
+  await page.locator('.board-task-card[data-task-id="t2"]').click();
+  await page.locator('#modal-tags-trigger').click();
+  const search = page.locator('#modal-tags-search');
+  await expect(search).toBeFocused();
+  await search.press('Tab');
+  const urgent = page.locator('#modal-tags-options').getByRole('button', { name: 'Urgent' });
+  await expect(urgent).toBeFocused();
+  await urgent.press('Space');
+  await expect(urgent).toHaveAttribute('aria-pressed', 'false');
+  await expect(urgent).toBeFocused();
+  await page.evaluate(() => window.i18n.setUser({ language: 'en' }));
+  await expect(page.locator('#modal-tags-label')).toHaveText('Assigned tags');
+  await expect(page.locator('#modal-tags-count')).toHaveText('0 selected');
+  await page.locator('#modal-tags-options').getByRole('button', { name: 'Other' }).click();
   await expect(page.locator('#modal-tags-selection')).toContainText('Other');
 });
 
@@ -215,6 +353,9 @@ test('unknown task tags survive display when configuration is unavailable', asyn
   await page.locator('.board-task-card[data-task-id="t1"]').click();
   await expect(page.locator('#modal-tags-selection')).toContainText('Retired');
   await expect(page.locator('#modal-tags-selection')).not.toContainText('Urgent');
+  await page.locator('#modal-tags-trigger').click();
+  await expect(page.locator('#modal-tags-options')).toContainText('Tags konnten nicht geladen werden.');
+  await expect(page.locator('#modal-tags-options')).toContainText('Retired');
 });
 
 test('English manager reports a specific duplicate-name conflict', async ({ page }) => {

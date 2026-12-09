@@ -16,11 +16,12 @@ function extract(start, end) {
 
 function element() {
     return {
-        children: [], listeners: {}, attributes: {}, style: {}, innerHTML: '', textContent: '',
+        children: [], listeners: {}, attributes: {}, style: {}, dataset: {}, value: '', innerHTML: '', textContent: '',
         setAttribute(name, value) { this.attributes[name] = value; },
         addEventListener(name, callback) { this.listeners[name] = callback; },
         append(...items) { this.children.push(...items); },
         replaceChildren(...items) { this.children = items; },
+        focus() {},
         querySelector() { return element(); },
         querySelectorAll() { return []; }
     };
@@ -32,6 +33,7 @@ function harness() {
     const cardEvents = [];
     const actionCalls = [];
     const document = {
+        documentElement: { lang: 'de' },
         createElement: element,
         getElementById(id) {
             if (!elements.has(id)) elements.set(id, element());
@@ -41,7 +43,7 @@ function harness() {
     const context = {
         document, URL, TypeError, console: { warn: message => warnings.push(message) },
         window: { location: { href: 'https://kanban.example.test/' } },
-        tagsConfig: {}, selectedModalTags: [],
+        tagsConfig: {}, selectedModalTags: [], tagsAvailable: true,
         t: (key, fallback) => fallback,
         getTaskTypeColor: (name, projectId) => projectId === 'p1' ? '#abcdef' : '#123456',
         handleDragStart: (...args) => cardEvents.push(['dragstart', ...args]),
@@ -197,10 +199,15 @@ test('modal tags preserve literal text and toggle the intended tag', () => {
     context.tagsConfig[payload] = '#abcdef';
     context.renderModalTagsSelection();
     const container = document.getElementById('modal-tags-selection');
-    assert.equal(container.children[0].textContent, `${payload} `);
-    container.children[0].listeners.click();
+    const options = document.getElementById('modal-tags-options');
+    assert.equal(options.children[0].children[1].textContent, payload);
+    options.children[0].listeners.click();
     assert.deepEqual([...context.selectedModalTags], [payload]);
+    assert.equal(container.children[0].children[0].textContent, payload);
     assert.equal(container.children[0].style.backgroundColor, '#abcdef');
+    assert.equal(container.children[0].style.color, '#000000');
+    container.children[0].listeners.click();
+    assert.deepEqual([...context.selectedModalTags], []);
 });
 
 test('time-entry text is escaped and action handlers retain the original IDs', async () => {

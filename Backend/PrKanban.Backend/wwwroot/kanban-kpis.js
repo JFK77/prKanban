@@ -92,6 +92,12 @@ function addTitle(node, text) {
     node.append(title);
 }
 
+export function taskLabel(task) {
+    if (task.taskNumber && task.title && task.taskNumber !== task.title)
+        return `${task.taskNumber} — ${task.title}`;
+    return task.taskNumber || task.title || task.id;
+}
+
 function chartFrame(label, interactive = false, axes = null) {
     const svg = svgElement('svg', {
         viewBox: `0 0 360 ${axes ? 214 : 200}`, role: interactive ? 'group' : 'img', 'aria-label': label,
@@ -203,15 +209,18 @@ export function renderFlowChart(kind, data, t, getColumnLabel, openTask) {
             row.type = 'button';
             row.className = 'w-full cursor-pointer rounded text-left text-xs text-slate-600 hover:text-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 dark:text-slate-300 dark:hover:text-blue-400';
             row.setAttribute('aria-label', t('kpi.openTask', 'Task {task} im Kanban öffnen', {
-                task: item.task.taskNumber || item.task.title
+                task: taskLabel(item.task)
             }));
             row.addEventListener('click', () => openTask(item.task.id));
             const label = document.createElement('div');
             label.className = 'flex justify-between gap-2';
             const name = document.createElement('span');
-            name.textContent = `${item.task.taskNumber || item.task.title} · ${getColumnLabel(item.column)}`;
+            name.className = 'min-w-0 break-words';
+            name.textContent = `${taskLabel(item.task)} · ${getColumnLabel(item.column)}`;
             const value = document.createElement('span');
+            value.className = 'shrink-0';
             value.textContent = `${item.days.toFixed(1)} ${daysLabel}`;
+            row.setAttribute('title', `${name.textContent}: ${value.textContent}`);
             const track = document.createElement('div');
             track.className = 'mt-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800';
             const bar = document.createElement('div');
@@ -259,7 +268,7 @@ export function renderFlowChart(kind, data, t, getColumnLabel, openTask) {
     const choices = document.createElement('div');
     choices.className = 'mt-2 flex flex-col gap-1 text-xs';
     points.forEach(({ cx, cy, items: pointItems }) => {
-        const labelFor = item => `${item.task.taskNumber || item.task.title}: ${item.cycle.toFixed(1)} ${daysLabel} (${date(item.time)})`;
+        const labelFor = item => `${taskLabel(item.task)}: ${item.cycle.toFixed(1)} ${daysLabel} (${date(item.time)})`;
         const label = labelFor(pointItems[0]);
         const accessibleLabel = pointItems.length === 1
             ? t('kpi.openTask', 'Task {task} im Kanban öffnen', { task: label })

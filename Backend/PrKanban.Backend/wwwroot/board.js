@@ -1,6 +1,6 @@
         import { createToast } from './toast.js?v=1';
-        import { calculateKanbanKpis, renderTaskDistribution, renderFlowChart } from './kanban-kpis.js?v=6';
-        import { aggregateBudgetKpis, renderBudgetKpis as renderBudgetKpisView, openBillingReportModal } from './budget-kpis.js?v=csrf-1';
+        import { calculateKanbanKpis, renderTaskDistribution, renderFlowChart } from './kanban-kpis.js?v=8';
+        import { aggregateBudgetKpis, renderBudgetKpis as renderBudgetKpisView, openBillingReportModal } from './budget-kpis.js?v=task-titles-1';
         import { parseHoursInput, formatHoursValue, parseTableHoursInput, toMinutes, fromMinutes, parseSmartTime, parseDurationToMinutes, parseWeekDuration, getMonday, getWeekInfo, formatDate } from './hours.mjs?v=3';
         import { normalizeTaskPayload, formatTaskCreationDate, normalizeTaskFromAPI, normalizeColumnName } from './task-normalization.mjs?v=2';
         import { groupTasksForTable, filterTasksForTable, compareTasksForTable, tableExportRows, executeTableBulk, projectStatusTargets, partitionTasksByProject, hierarchyBulkTargets } from './task-table.js?v=11';
@@ -4187,6 +4187,7 @@
         window.openAddTaskModal = async function(column = "ToDo", deliverableId = '', projectBoardColumnId = '') {
             if (!canLeaveComment()) return;
             if (!closeHierarchyEntityPanel()) return;
+            closeModalTagsDropdown();
             window.deepLinks.set(null, null);
             selectDescriptionImage(null);
             newTaskColumn = column;
@@ -4233,6 +4234,7 @@
             if (event && event.target.closest('button, a')) return;
             const task = tasks.find(t => t.id === taskId);
             if (!task) return;
+            closeModalTagsDropdown();
             selectDescriptionImage(null);
             taskAttachments.openTask(taskId);
 
@@ -4321,6 +4323,7 @@
 
         window.closeDetailsPanel = function() {
             if (!canLeaveComment()) return false;
+            closeModalTagsDropdown();
             window.deepLinks.set(null, null);
             selectDescriptionImage(null);
             resetComments('');
@@ -4935,21 +4938,107 @@
 
         function renderModalTagsSelection() {
             const container = document.getElementById('modal-tags-selection');
+            const options = document.getElementById('modal-tags-options');
+            const search = document.getElementById('modal-tags-search');
+            const english = document.documentElement.lang === 'en';
+            const projectId = document.getElementById('modal-project').value;
+            const config = projectTags(projectId);
+            const focusedTag = document.activeElement?.dataset?.modalTag;
+            const filter = search.value.trim().toLocaleLowerCase();
+            document.getElementById('modal-tags-label').textContent =
+                t('task.assignedTags', english ? 'Assigned tags' : 'Zugewiesene Tags');
+            document.getElementById('modal-tags-trigger').textContent =
+                t('task.addTag', english ? '+ Add tag' : '+ Tag hinzufügen');
+            search.placeholder = t('task.filterTags', english ? 'Filter tags...' : 'Tags filtern...');
+            search.setAttribute('aria-label', t('task.filterTagsLabel', english ? 'Filter tags' : 'Tags filtern'));
+            document.getElementById('modal-tags-hint').textContent =
+                t('task.toggleTagsHint', english ? 'Click to toggle' : 'Klicken zum Umschalten');
+            document.getElementById('modal-tags-count').textContent =
+                `${selectedModalTags.length} ${t('task.tagsSelected', english ? 'selected' : 'ausgewählt')}`;
             container.replaceChildren();
-            const config = projectTags(document.getElementById('modal-project').value);
-            for (const tag of new Set([...orderedProjectTags(document.getElementById('modal-project').value).map(item => item.name), ...selectedModalTags])) {
-                const isSelected = selectedModalTags.includes(tag);
+            options.replaceChildren();
+            for (const tag of selectedModalTags) {
                 const color = safeTagColor(config[tag]);
+                const channels = [1, 3, 5].map(offset => {
+                    const value = parseInt(color.slice(offset, offset + 2), 16) / 255;
+                    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+                });
+                const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'task-tag-chip';
+                chip.style.backgroundColor = color;
+                chip.style.color = luminance > 0.179 ? '#000000' : '#ffffff';
+                chip.setAttribute('aria-label', `${t('task.removeTag', english ? 'Remove tag' : 'Tag entfernen')}: ${tag}`);
+                const name = document.createElement('span');
+                name.textContent = tag;
+                const remove = document.createElement('span');
+                remove.textContent = '×';
+                remove.setAttribute('aria-hidden', 'true');
+                chip.append(name, remove);
+                chip.addEventListener('click', () => {
+                    window.toggleModalTag(tag);
+                    document.getElementById('modal-tags-trigger').focus();
+                });
+                container.append(chip);
+            }
+            const tags = new Set([...orderedProjectTags(projectId).map(item => item.name), ...selectedModalTags]);
+            if (!tagsAvailable) {
+                const warning = document.createElement('div');
+                warning.className = 'task-tag-empty';
+                warning.setAttribute('role', 'status');
+                warning.textContent = t('task.tagsUnavailable', english ? 'Tags could not be loaded.' : 'Tags konnten nicht geladen werden.');
+                options.append(warning);
+            }
+            let matches = 0;
+            for (const tag of tags) {
+                if (!tag.toLocaleLowerCase().includes(filter)) continue;
+                matches++;
+                const isSelected = selectedModalTags.includes(tag);
                 const button = document.createElement('button');
                 button.type = 'button';
-                button.className = 'text-[11px] px-2.5 py-1 rounded font-semibold border transition-all duration-200';
-                button.style.backgroundColor = isSelected ? color : `${color}10`;
-                button.style.color = isSelected ? '#ffffff' : color;
-                button.style.borderColor = isSelected ? color : `${color}30`;
-                button.textContent = `${tag} ${isSelected ? '✓' : ''}`;
-                button.addEventListener('click', () => window.toggleModalTag(tag));
-                container.append(button);
+                button.className = 'task-tag-option';
+                button.dataset.modalTag = tag;
+                button.setAttribute('aria-pressed', String(isSelected));
+                const dot = document.createElement('span');
+                dot.className = 'task-tag-dot';
+                dot.style.backgroundColor = safeTagColor(config[tag]);
+                dot.setAttribute('aria-hidden', 'true');
+                const name = document.createElement('span');
+                name.className = 'task-tag-option-name';
+                name.textContent = tag;
+                const check = document.createElement('span');
+                check.textContent = isSelected ? '✓' : '';
+                check.setAttribute('aria-hidden', 'true');
+                button.append(dot, name, check);
+                button.addEventListener('click', () => {
+                    window.toggleModalTag(tag);
+                    const replacement = [...options.children].find(item => item.dataset.modalTag === tag);
+                    (replacement || search).focus();
+                });
+                options.append(button);
             }
+            if (!matches && (tagsAvailable || tags.size > 0)) {
+                const empty = document.createElement('div');
+                empty.className = 'task-tag-empty';
+                empty.textContent = filter
+                    ? t('task.noMatchingTags', english ? 'No matching tags.' : 'Keine passenden Tags.')
+                    : t('task.noProjectTags', english ? 'No tags available for this project.' : 'Keine Tags für dieses Projekt verfügbar.');
+                options.append(empty);
+            }
+            if (focusedTag) {
+                const replacement = [...options.children].find(item => item.dataset.modalTag === focusedTag);
+                replacement?.focus();
+            }
+        }
+
+        function closeModalTagsDropdown(restoreFocus = false) {
+            const dropdown = document.getElementById('modal-tags-dropdown');
+            if (dropdown.hidden) return;
+            dropdown.hidden = true;
+            document.getElementById('modal-tags-trigger').setAttribute('aria-expanded', 'false');
+            document.getElementById('modal-tags-search').value = '';
+            if (restoreFocus) document.getElementById('modal-tags-trigger').focus();
         }
 
         window.toggleModalTag = function(tag) {
@@ -5955,6 +6044,31 @@
             // Setup task panel tabs
             setupTaskPanelTabs();
             setupComments();
+            const tagPicker = document.getElementById('modal-tag-picker');
+            const tagDropdown = document.getElementById('modal-tags-dropdown');
+            const tagTrigger = document.getElementById('modal-tags-trigger');
+            const tagSearch = document.getElementById('modal-tags-search');
+            tagTrigger.addEventListener('click', () => {
+                if (!tagDropdown.hidden) {
+                    closeModalTagsDropdown();
+                    return;
+                }
+                tagDropdown.hidden = false;
+                tagTrigger.setAttribute('aria-expanded', 'true');
+                renderModalTagsSelection();
+                tagSearch.focus();
+            });
+            tagSearch.addEventListener('input', renderModalTagsSelection);
+            tagPicker.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && !tagDropdown.hidden) {
+                    event.stopPropagation();
+                    closeModalTagsDropdown(true);
+                }
+            });
+            document.addEventListener('click', event => {
+                if (!event.composedPath().includes(tagPicker)) closeModalTagsDropdown();
+            });
+            window.addEventListener('languagechange', renderModalTagsSelection);
             document.getElementById('task-form').addEventListener('invalid', event => {
                 if (event.target.closest('#task-hierarchy-section'))
                     document.getElementById('task-hierarchy-section').open = true;
@@ -6316,12 +6430,14 @@
             // Initial data load and render
             updateAllDropdowns();
             document.getElementById('modal-customer').addEventListener('change', () => {
+                closeModalTagsDropdown();
                 renderTaskProjects();
                 selectedModalTags = [];
                 updateConfiguredDropdowns();
                 renderModalTagsSelection();
             });
             document.getElementById('modal-project').addEventListener('change', () => {
+                closeModalTagsDropdown();
                 renderTaskDeliverables();
                 selectedModalTags = [];
                 document.getElementById('modal-type').value = '';

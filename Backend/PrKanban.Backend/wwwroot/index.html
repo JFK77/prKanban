@@ -6,7 +6,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title data-i18n="board.pageTitle">Dynamic Multi-Level Kanban Board</title>
-    <link rel="stylesheet" href="/assets/tailwind.css?v=7">
+    <link rel="stylesheet" href="/assets/tailwind.css?v=8">
     <script src="theme.js?v=1"></script>
     <!-- FontAwesome for icons -->
     <link rel="stylesheet" href="/assets/fontawesome/css/all.min.css?v=1">
@@ -32,7 +32,7 @@
             console.error("GLOBAL ERROR:", event.message, "at", event.filename, "line", event.lineno);
         });
     </script>
-    <link rel="stylesheet" href="/board.css?v=1">
+    <link rel="stylesheet" href="/board.css?v=2">
 </head>
 
 <body class="min-h-screen flex flex-col bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-200 font-sans">
@@ -453,10 +453,22 @@
                             <input type="url" id="modal-time-link" placeholder="https://zeiterfassung.local/..." class="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
                         </div>
                     </div>
-                    <div>
-                        <label data-i18n="task.selectTags" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Tags (Klicken zum Auswählen / Zuweisen)</label>
-                        <div id="modal-tags-selection" class="flex flex-wrap gap-2 p-3 bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-lg max-h-[120px] overflow-y-auto">
-                            <!-- Clickable tags dynamically populated here -->
+                    <div id="modal-tag-picker" class="task-tag-picker">
+                        <div id="modal-tags-label" class="block text-xs text-slate-500 dark:text-slate-400 mb-1">Zugewiesene Tags</div>
+                        <div class="task-tag-control">
+                            <div id="modal-tags-selection" class="task-tag-selection" aria-labelledby="modal-tags-label"></div>
+                            <button id="modal-tags-trigger" class="task-tag-trigger" type="button" aria-expanded="false" aria-controls="modal-tags-dropdown">+ Tag hinzufügen</button>
+                        </div>
+                        <div id="modal-tags-dropdown" class="task-tag-dropdown" hidden>
+                            <div class="task-tag-search">
+                                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                                <input id="modal-tags-search" type="search" autocomplete="off" placeholder="Tags filtern..." aria-label="Tags filtern">
+                            </div>
+                            <div id="modal-tags-options" class="task-tag-options" role="group" aria-labelledby="modal-tags-label"></div>
+                            <div class="task-tag-footer">
+                                <span id="modal-tags-hint">Klicken zum Umschalten</span>
+                                <span id="modal-tags-count" aria-live="polite"></span>
+                            </div>
                         </div>
                     </div>
                 </form>
@@ -1016,7 +1028,7 @@
     <script src="login-modal.js?v=3"></script>
 
 
-    <script type="module" src="board.js?v=project-config-1"></script>
+    <script type="module" src="board.js?v=dashboard-task-titles-2"></script>
 
     <!-- LOGIN MODAL DIALOG -->
     <div id="login-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
